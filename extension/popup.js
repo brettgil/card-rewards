@@ -90,6 +90,7 @@ async function render(state = {}) {
     state.status ? h('p', { class: 'ok' }, state.status) : null,
     state.error ? h('p', { class: 'warn' }, state.error) : null,
     state.diag ? viewDiag(state.diag) : null,
+    state.exportText ? h('textarea', { readOnly: true, value: state.exportText, onfocus: e => e.target.select() }) : null,
     h('h3', {}, `Saved offers (${mine.length})`),
     mine.length ? h('ul', {}, mine.map(o => {
       const d = o.expires ? daysUntil(o.expires) : null;
@@ -98,7 +99,7 @@ async function render(state = {}) {
         h('b', {}, o.merchant), ` · ${o.value} `, h('span', { class: 'muted small' }, `${o.bank}${o.added ? ' · added' : ''}`));
     })) : h('p', { class: 'muted small' }, 'Nothing saved yet.'),
     h('div', {},
-      h('button', { onclick: exportOffers, disabled: !mine.length }, 'Copy offers (for the phone app later)'),
+      h('button', { onclick: exportOffers, disabled: !mine.length, title: mine.length ? '' : 'Scan a bank first' }, mine.length ? `Copy ${mine.length} offers` : 'Copy offers (scan first)'),
       h('button', { class: 'danger', onclick: async () => { await chrome.storage.local.remove('offers'); render({ status: 'Cleared.' }); } }, 'Clear saved')),
     h('p', { class: 'muted small' }, 'Saved only on this computer. Nothing is sent anywhere.')].filter(Boolean));
 }
@@ -115,8 +116,10 @@ function viewDiag(d) {
 async function exportOffers() {
   const all = await getStore();
   const list = Object.values(all).filter(o => !o.gone).map(({ bank, merchant, value, expires, added }) => ({ bank, merchant, value, expires, added }));
-  await navigator.clipboard.writeText(JSON.stringify(list));
-  render({ status: 'Copied.' });
+  const text = JSON.stringify(list);
+  let copied = false;
+  try { await navigator.clipboard.writeText(text); copied = true; } catch { /* clipboard blocked: show the text instead */ }
+  render({ status: copied ? `✓ Copied ${list.length} offers to your clipboard.` : null, error: copied ? null : 'Couldn\'t reach the clipboard. Select the text below and copy it.', exportText: text });
 }
 
 (async () => {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Card Rewards – Offer Activator",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Click 'Activate all' on your bank's offers page. Runs only on the tab you click it on. Saves offers and expiration dates on this computer.",
   "permissions": ["activeTab", "scripting", "storage"],
   "action": { "default_popup": "popup.html", "default_title": "Card offers" },
