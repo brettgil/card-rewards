@@ -1,6 +1,7 @@
 import { CARDS, CATEGORIES, CURRENCIES, MERCHANTS, ROTATING_CATS } from './data.js';
 import { rank, catLabel, trim, whatIf, myCards, quarterKey, currencyLabel } from './engine.js';
 import * as store from './store.js';
+import { BANKS, parseOffers, mergeOffers, offersFor, expiringSoon, daysLeft, todayStr, isLive, norm } from './offers.js';
 
 // Refuse to run inside a frame (clickjacking guard; meta CSP can't set frame-ancestors).
 if (window.top !== window.self) { document.documentElement.replaceChildren(); throw new Error('framed'); }
@@ -122,7 +123,62 @@ function viewResult() {
     rest.length ? h('ol', { class: 'rest', start: 2 }, rest.map(r =>
       h('li', {}, h('b', {}, r.card.name), ` · ${trim(r.cents)}¢ · `, h('span', { class: 'muted' }, r.why)))) : null,
     excluded.length ? h('p', { class: 'muted small' }, 'Skipped: ', excluded.map(x => `${x.card.name} (${x.why})`).join('; ')) : null,
-    best?.capped ? h('p', { class: 'muted small' }, 'This bonus has a spending cap. Once you hit it, the next card down wins.') : null);
+    best?.capped ? h('p', { class: 'muted small' }, 'This bonus has a spending cap. Once you hit it, the next card down wins.') : null,
+    ui.merchant ? viewStoreOffers(ui.merchant.name) : null);
+}
+
+function viewStoreOffers(name) {
+  const list = offersFor(name, state.offers);
+  if (!list.length) return state.offers.length ? h('p', { class: 'muted small' }, `No saved card offers for ${name}.`) : null;
+  return h('div', { class: 'card offers' },
+    h('h3', {}, `🏷️ Card offers at ${name}`),
+    h('ul', { class: 'list' }, list.map(viewOfferItem)),
+    h('p', { class: 'muted small' }, 'An offer only pays on the card it belongs to, and only once added. This can beat the card above.'));
+}
+
+function viewOfferItem(o) {
+  const d = daysLeft(o, todayStr());
+  return h('li', {},
+    h('b', {}, o.value || 'Offer'), ` · ${o.merchant} · ${BANKS[o.bank]} card`,
+    h('div', { class: 'small ' + (o.added ? 'ok' : 'warn') }, o.added ? '✓ Added' : 'Not added yet: add it on the bank site first'),
+    h('div', { class: 'muted small' }, d == null ? 'No end date shown' : d === 0 ? 'Ends today' : `Ends ${o.expires} (${d} day${d === 1 ? '' : 's'})`));
+}
+
+// ---------- Offers ----------
+function viewOffers() {
+  const today = todayStr();
+  const live = state.offers.filter(o => isLive(o, today));
+  const byBank = Object.entries(live.reduce((a, o) => ((a[o.bank] = (a[o.bank] || 0) + 1), a), {}));
+  const box = h('textarea', { class: 'paste', placeholder: 'Paste the text from the extension\'s "Copy offers" button', 'aria-label': 'Paste offers', spellcheck: false, autocomplete: 'off' });
+  const doImport = () => {
+    const { offers, error } = parseOffers(box.value);
+    if (error) { ui.offerMsg = error; ui.offerOk = false; return render(); }
+    state.offers = mergeOffers(state.offers, offers); state.offersAt = today; persist();
+    ui.offerMsg = `✓ Saved ${offers.length} offers.`; ui.offerOk = true; render();
+  };
+  const soon = expiringSoon(state.offers, 14, today);
+  const resultsBox = h('div', {});
+  const fill = q => {
+    ui.offerQuery = q;
+    const n = norm(q);
+    const hits = n.length >= 2 ? live.filter(o => norm(o.merchant).includes(n)).slice(0, 50) : [];
+    resultsBox.replaceChildren(...(hits.length ? [h('ul', { class: 'list' }, hits.map(viewOfferItem))] : n.length >= 2 ? [h('p', { class: 'muted small' }, 'No match.')] : []));
+  };
+  const search = h('input', { type: 'search', placeholder: 'Search offers, e.g. Uber', value: ui.offerQuery || '', 'aria-label': 'Search offers', autocomplete: 'off',
+    oninput: e => fill(e.target.value) });
+  fill(ui.offerQuery || '');
+  return h('section', {},
+    h('h2', {}, 'Card offers'),
+    live.length ? h('p', { class: 'small' }, `${live.length} offers saved`, byBank.length ? ` (${byBank.map(([b, n]) => `${BANKS[b]} ${n}`).join(', ')})` : '',
+      state.offersAt ? ` · updated ${state.offersAt}` : '') : h('p', { class: 'muted small' }, 'No offers yet. On your computer: open the bank\'s offers page, click the extension, Scan, then "Copy offers". Paste it below.'),
+    live.length ? [search, resultsBox] : null,
+    soon.length ? h('div', { class: 'card' }, h('h3', {}, `⏳ Ending in the next 2 weeks (${soon.length})`), h('ul', { class: 'list' }, soon.slice(0, 40).map(viewOfferItem))) : null,
+    h('details', { class: 'card', open: !live.length || null },
+      h('summary', {}, 'Paste offers from the extension'),
+      h('p', { class: 'muted small' }, 'A new paste replaces that bank\'s saved offers. Kept on this device only.'),
+      box, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: doImport }, 'Save offers')),
+      ui.offerMsg ? h('p', { class: ui.offerOk ? 'ok small' : 'warn small', role: 'status' }, ui.offerMsg) : null),
+    state.offers.length ? h('button', { class: 'btn danger', onclick: () => { if (confirmReset()) { state.offers = []; state.offersAt = null; ui.offerMsg = ''; persist(); render(); } } }, 'Clear saved offers') : null);
 }
 
 // Saved stores: coordinates stay on this phone only.
@@ -378,7 +434,7 @@ let resetArmed = 0;
 function confirmReset() {
   const now = Date.now();
   if (now - resetArmed < 4000) return true;
-  resetArmed = now; toast('Tap again to erase.'); return false;
+  resetArmed = now; toast('Tap again to confirm.'); return false;
 }
 
 function toast(msg) {
@@ -422,11 +478,11 @@ function viewWhatIf() {
 }
 
 // ---------- Shell ----------
-const TABS = [['find', '🔎', 'Find'], ['perks', '🎟️', 'Perks'], ['wallet', '💳', 'Wallet'], ['whatif', '➕', 'What-if']];
+const TABS = [['find', '🔎', 'Find'], ['offers', '🏷️', 'Offers'], ['perks', '🎟️', 'Perks'], ['wallet', '💳', 'Wallet'], ['whatif', '➕', 'What-if']];
 
 function render() {
   const main = document.getElementById('main');
-  const views = { find: viewFind, perks: viewPerks, wallet: viewWallet, whatif: viewWhatIf };
+  const views = { find: viewFind, offers: viewOffers, perks: viewPerks, wallet: viewWallet, whatif: viewWhatIf };
   const focusedId = document.activeElement?.getAttribute('aria-label');
   main.replaceChildren(views[ui.tab]());
   if (focusedId) main.querySelector(`[aria-label="${CSS.escape(focusedId)}"]`)?.focus();

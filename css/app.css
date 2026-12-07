@@ -98,3 +98,6 @@ nav button.on { color: var(--ink); font-weight: 700; }
 .sugg-item:last-child { border-radius: 0 0 10px 10px; }
 .sugg-item:only-child { border-radius: 10px; }
 .ok { color: var(--good); font-weight: 600; }
+textarea.paste { width: 100%; min-height: 90px; font: 13px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: var(--card); color: var(--ink); box-sizing: border-box; }
+.offers { border: 2px solid var(--accent); }
+.list li .small { margin-top: 2px; }

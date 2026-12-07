@@ -1,4 +1,6 @@
 // All personal data stays in this browser's localStorage on this device.
+import { cleanOffer } from './offers.js';
+
 const KEY = 'card-rewards.v1';
 
 const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -15,6 +17,8 @@ const DEFAULTS = () => ({
   settings: { mine: [], custom: [], cpp: {}, rates: {}, anniversary: {}, choice: {}, rotating: {} },
   perks: {},
   stores: [],
+  offers: [],
+  offersAt: null,
   whatif: { pick: 'flat', rate: 3, fee: 0, spend: {} },
 });
 
@@ -34,6 +38,8 @@ export function load() {
       },
       perks: obj(data.perks),
       stores: arr(data.stores).filter(goodStore),
+      offers: arr(data.offers).map(cleanOffer).filter(Boolean).slice(0, 2000),
+      offersAt: typeof data.offersAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.offersAt) ? data.offersAt : null,
       whatif: { ...d.whatif, ...obj(data.whatif), spend: obj(obj(data.whatif).spend) },
     };
   } catch {

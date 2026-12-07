@@ -20,6 +20,10 @@ Terms change; edit rates in the Wallet tab or in `js/data.js`.
 ## Offer extension
 A separate Chrome extension in [`extension/`](extension/README.md) adds card offers when you click **Activate all**.
 
+## Offers tab
+
+In the extension, Scan your bank's offers page and click "Copy offers". Paste that text into the app's Offers tab. The app then shows matching offers when you pick a store, and lists offers ending within two weeks. Offers are stored only on that device. A new paste replaces that bank's saved offers.
+
 ## Develop
 Static files; serve the folder with any static server. Tests: `npm test` (Node 20+, no installs).
 
