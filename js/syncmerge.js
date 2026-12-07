@@ -39,7 +39,10 @@ export function mergeState(local, remote, last = {}) {
   const lastPerks = last.perks || {}, lastOffers = last.offers || {};
   const remoteEmpty = !remote || (!remote.settings && !remote.perks && !remote.offers);
 
-  const settings = remoteEmpty ? local.settings : pick(local.settings, remote.settings, last.settings, conflicts, 'cards');
+  // A Sheet with no cards yet (for example made from a computer that had none) never empties this device's wallet.
+  const noCards = v => !v || (!(v.mine || []).length && !(v.custom || []).length);
+  const settings = remoteEmpty || (last.settings === undefined && noCards(remote.settings))
+    ? local.settings : pick(local.settings, remote.settings, last.settings, conflicts, 'cards');
 
   const perks = {};
   const remotePerks = remote?.perks && typeof remote.perks === 'object' ? remote.perks : null;

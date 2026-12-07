@@ -76,3 +76,8 @@ test('leftover rows from a longer earlier write are ignored', () => {
   const mixed = [...small, ...big.slice(small.length)];
   assert.deepEqual(fromRows(mixed).offers.length, 1);
 });
+
+test('first sync never replaces a wallet with an empty one from the Sheet', () => {
+  const { result } = mergeState(S(['a', 'b']), S([]), {});
+  assert.deepEqual(result.settings.mine, ['a', 'b']);
+});
