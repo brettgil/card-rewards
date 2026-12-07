@@ -102,9 +102,10 @@ async function render(state = {}) {
         h('b', {}, o.merchant), ` · ${o.value} `, h('span', { class: 'muted small' }, `${o.bank}${o.added ? ' · added' : ''}`));
     })) : h('p', { class: 'muted small' }, 'Nothing saved yet.'),
     h('div', {},
-      h('button', { onclick: exportOffers, disabled: !mine.length, title: mine.length ? '' : 'Scan a bank first' }, mine.length ? `Copy ${mine.length} offers` : 'Copy offers (scan first)'),
+      h('button', { class: 'primary', onclick: sendToApp, disabled: !mine.length, title: mine.length ? 'Opens the Card Rewards app with these offers' : 'Scan a bank first' }, mine.length ? `Save ${mine.length} offers to Sheet` : 'Save to Sheet (scan first)'),
+      h('button', { onclick: exportOffers, disabled: !mine.length }, 'Copy'),
       h('button', { class: 'danger', onclick: async () => { await chrome.storage.local.remove('offers'); render({ status: 'Cleared.' }); } }, 'Clear saved')),
-    h('p', { class: 'muted small' }, 'Saved only on this computer. Nothing is sent anywhere.')].filter(Boolean));
+    h('p', { class: 'muted small' }, 'Saved on this computer. "Save to Sheet" opens your Card Rewards app in a new tab with these offers; nothing else leaves this computer.')].filter(Boolean));
 }
 
 function viewDiag(d) {
@@ -114,6 +115,18 @@ function viewDiag(d) {
     h('p', { class: 'small' }, `Found ${d.offersFound} offer tiles. If that's wrong, copy this and send it to Claude. Read it first: it should hold only button labels and offer names.`),
     h('textarea', { readOnly: true, value: text }),
     h('button', { onclick: () => navigator.clipboard.writeText(text) }, 'Copy test result'));
+}
+
+// Hand offers to the Card Rewards app. They travel in the part of the address after '#', which the
+// browser never sends to any server. The app asks before saving them and then syncs to the Sheet.
+const APP_SYNC_URL = 'https://brettgil.github.io/card-rewards/sync.html';
+async function sendToApp() {
+  const all = await getStore();
+  const list = Object.values(all).filter(o => !o.gone).map(({ bank, merchant, value, expires, added }) => ({ bank, merchant, value, expires, added }));
+  const bytes = new TextEncoder().encode(JSON.stringify(list));
+  let bin = ''; for (const b of bytes) bin += String.fromCharCode(b);
+  const data = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  await chrome.tabs.create({ url: `${APP_SYNC_URL}#offers=${data}` });
 }
 
 async function exportOffers() {

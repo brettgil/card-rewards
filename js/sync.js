@@ -2,6 +2,7 @@
 // sign-in and file-picker scripts. Sign-in tokens live in memory only and are never saved.
 import * as store from './store.js';
 import { mergeState, toRows, fromRows, snapshot } from './syncmerge.js';
+import { parseOffers, mergeOffers, BANKS } from './offers.js';
 
 if (window.top !== window.self) { document.documentElement.replaceChildren(); throw new Error('framed'); }
 
@@ -44,6 +45,32 @@ const ui = { msg: '', ok: false, setupOpen: false };
     ui.pendingSetup = next;
   } catch { ui.msg = 'That setup link is damaged. Ask for a new one.'; }
 })();
+
+// Offers handed over by the extension ("Save to Sheet"), also after '#'. Checked like a paste, and only
+// saved after the person confirms.
+(function readOffersLink() {
+  if (!location.hash.startsWith('#offers=')) return;
+  const raw = location.hash.slice(8);
+  history.replaceState(null, '', location.pathname);
+  try {
+    if (!/^[A-Za-z0-9_-]{1,1400000}$/.test(raw)) throw new Error('bad');
+    const b64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(b64 + '='.repeat((4 - b64.length % 4) % 4));
+    const text = new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
+    const { offers, error } = parseOffers(text);
+    if (error) throw new Error(error);
+    ui.pendingOffers = offers;
+  } catch { ui.msg = 'Those offers could not be read. Click "Save to Sheet" in the extension again.'; }
+})();
+
+function applyOffers() {
+  const offers = ui.pendingOffers; ui.pendingOffers = null;
+  const s = store.load();
+  s.offers = mergeOffers(s.offers, offers);
+  s.offersAt = new Date().toISOString().slice(0, 10);
+  store.save(s);
+  sync();
+}
 
 function applySetup() {
   const next = ui.pendingSetup; ui.pendingSetup = null;
@@ -232,6 +259,14 @@ function render() {
     h('p', {}, h('a', { href: './', class: 'link' }, '← Back to the app')),
     h('h2', {}, '☁️ Sync with Google Sheet'),
     h('p', { class: 'small muted' }, 'Shares your cards, used perks and saved offers between your devices through one Google Sheet in your Drive. Saved stores stay on each device. The app can open only Sheets it made or that you pick for it.'),
+    ui.pendingOffers ? h('div', { class: 'card' }, h('h3', {}, `Save ${ui.pendingOffers.length} offers from the extension?`),
+      h('p', { class: 'small' }, Object.entries(ui.pendingOffers.reduce((a, o) => ((a[o.bank] = (a[o.bank] || 0) + 1), a), {})).map(([b, n]) => `${BANKS[b]}: ${n}`).join(' · ')),
+      h('p', { class: 'small muted' }, 'They replace this computer\'s saved offers for those banks, then sync to your Sheet.'),
+      !(cfg.clientId && cfg.apiKey && cfg.project) ? h('p', { class: 'small warn' }, 'Sync isn\'t set up on this browser yet: the offers will be saved here only.') : null,
+      h('div', { class: 'row' }, h('button', { class: 'btn primary', disabled: busy, onclick: () => {
+        if (cfg.clientId && cfg.apiKey && cfg.project) applyOffers();
+        else { const s = store.load(); s.offers = mergeOffers(s.offers, ui.pendingOffers); store.save(s); ui.pendingOffers = null; ui.msg = '✓ Saved on this browser.'; ui.ok = true; render(); }
+      } }, 'Save and sync'), h('button', { class: 'btn', onclick: () => { ui.pendingOffers = null; render(); } }, 'Cancel'))) : null,
     ui.pendingSetup ? h('div', { class: 'card' }, h('h3', {}, 'Use this setup link?'),
       h('p', { class: 'small' }, `It connects this device to the Sheet ending in …${ui.pendingSetup.sheetId.slice(-6)}.`),
       h('p', { class: 'small warn' }, cfg.sheetId && cfg.sheetId !== ui.pendingSetup.sheetId ? 'This replaces the Sheet this device syncs with now. ' : '', 'Only use a link you or your wife sent. A link from anyone else could send your data to their Sheet.'),
@@ -242,7 +277,7 @@ function render() {
       h('p', { class: 'small warn' }, 'Continue only if that is your Card Rewards Sheet.'),
       h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => { ui.confirmed = true; ui.confirm = null; sync(); } }, 'Yes, sync'),
         h('button', { class: 'btn', onclick: () => { ui.confirm = null; render(); } }, 'Cancel'))) : null,
-    ready && !ui.confirm && !ui.pendingSetup ? h('div', { class: 'card' },
+    ready && !ui.confirm && !ui.pendingSetup && !ui.pendingOffers ? h('div', { class: 'card' },
       h('button', { class: 'btn primary', disabled: busy, onclick: sync }, cfg.sheetId ? 'Sign in and sync' : 'Sign in and create the Sheet'),
       ui.msg ? h('p', { class: ui.ok ? 'ok small' : 'warn small', role: 'status' }, ui.msg) : null,
       cfg.syncedAt ? h('p', { class: 'small muted' }, `Last synced on this device: ${cfg.syncedAt}`) : null,
