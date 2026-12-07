@@ -1,0 +1,13 @@
+<!DOCTYPE html><html><body>
+<div class="acct">Checking ...1234 Balance $5,432.10 <button>Add account</button> <button aria-label="Make a payment">Pay</button></div>
+<section>
+ <div class="tile"><img alt="Starbucks logo"><div>Starbucks</div><div>10% cash back</div><div>Expires 12/31</div><button aria-label="Add offer for Starbucks">+</button></div>
+ <div class="tile"><div>Home Depot</div><div>$15 back on $75+</div><div>5 days left</div><button>Add to card</button></div>
+ <div class="tile"><div>Shell</div><div>5% back</div><div>Exp. Jan 15, 2027</div><button>Added ✓</button></div>
+ <div class="tile"><div>Target</div><div>3% cash back</div><div>Valid through 02/10/2027</div><div role="button" aria-label="Activate offer">Activate</div></div>
+</section>
+<button>Add authorized user</button>
+<div class="tile"><div>Card ending 1234</div><div>Earn 2% cash back</div><button>Add to card</button></div>
+<div class="tile"><div>Lowes</div><div>4% back</div><button>Add to card</button><button aria-label="Add offer to second card">Add offer</button></div>
+<script>document.addEventListener('click', e => { if (e.target.closest('button,[role=button]')) { window.clicks=(window.clicks||[]); window.clicks.push(e.target.closest('button,[role=button]').textContent||e.target.getAttribute('aria-label')); e.target.closest('button,[role=button]').textContent='Added'; } });</script>
+</body></html>

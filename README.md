@@ -17,6 +17,9 @@ You pick your own cards in the app's Wallet tab, or add a custom card. That list
 
 Terms change; edit rates in the Wallet tab or in `js/data.js`.
 
+## Offer extension
+A separate Chrome extension in [`extension/`](extension/README.md) adds card offers when you click **Activate all**.
+
 ## Develop
 Static files; serve the folder with any static server. Tests: `npm test` (Node 20+, no installs).
 

@@ -1,0 +1,124 @@
+// This function is injected ONLY into the tab you clicked the extension on, and only when you press a button.
+// It must be self-contained (no imports). It never reads balances or account numbers: it only looks inside
+// elements that look like offer tiles (they mention "% back", "$ back", "cash back", etc.).
+// mode: 'scan' (read only), 'activate' (click add/activate buttons), 'diagnose' (describe page structure, no clicks)
+export async function offerPageTask(mode, opts) {
+  const MAX_CLICKS = 150;
+  const VALUE_RE = /(\d+(?:\.\d+)?\s?%|\$\s?\d+(?:\.\d{2})?|\d+(?:,\d{3})*\s?(?:points|pts|miles))\s*(?:cash\s*)?(?:back|off|bonus|statement credit)?/i;
+  const OFFERISH_RE = /(%\s*back|\$\s?\d+\s*back|cash\s*back|statement credit|back on|off your purchase|earn \d)/i;
+  const ADD_RE = /^\s*(add offer|add to card|activate|activate offer|enroll|enroll now|save offer|load offer|\+\s*add offer)\s*$/i;
+  const ADD_LABEL_RE = /\b(add|activate|enroll)\b[^.]{0,40}\b(offer|deal|to card)\b/i;
+  const TILE_DANGER_RE = /account number|payee|transfer|authorized user|autopay|card ending|ending in|pay (?:your )?bill|make a payment|available credit|current balance|credit limit/i;
+  const DONE_RE = /\b(added|activated|enrolled|saved|loaded)\b|✓|check/i;
+  const DANGER_RE = /account|payee|payment|transfer|authorized|user|card number|address|phone|email|password|alert|autopay|statement|limit|dispute|lock|report/i;
+  const EXP_RES = [
+    /exp(?:ires|iring|\.)?\s*(?:on)?\s*:?\s*(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i,
+    /exp(?:ires|iring|\.)?\s*(?:on)?\s*:?\s*((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s*\d{4})?)/i,
+    /(?:valid|good)\s+(?:through|thru|until)\s+(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s*\d{4})?)/i,
+    /(\d{1,3})\s+days?\s+left/i,
+  ];
+
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const visible = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+  const labelOf = el => `${el.getAttribute('aria-label') || ''} ${el.textContent || ''}`.replace(/\s+/g, ' ').trim();
+
+  // All elements, including inside open shadow roots (some bank pages use web components).
+  function* walk(root) {
+    const it = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+    for (let n = it.currentNode; n; n = it.nextNode()) {
+      if (n.nodeType === 1) { yield n; if (n.shadowRoot) yield* walk(n.shadowRoot); }
+    }
+  }
+
+  // Smallest ancestor that looks like a single offer tile.
+  function tileFor(btn) {
+    let el = btn;
+    for (let i = 0; i < 8 && el; i++) {
+      el = el.parentElement || el.getRootNode()?.host;
+      if (!el) break;
+      const t = (el.innerText || el.textContent || '').trim();
+      if (t.length > 600) return null;
+      if (OFFERISH_RE.test(t)) return el; // must mention 'back'/'credit', not just a dollar amount
+    }
+    return null;
+  }
+
+  function parseExpiry(text) {
+    for (const re of EXP_RES) {
+      const m = text.match(re);
+      if (!m) continue;
+      if (/days?\s+left/i.test(m[0])) { const d = new Date(); d.setDate(d.getDate() + Number(m[1])); return d.toISOString().slice(0, 10); }
+      let s = m[1];
+      if (/^\d{1,2}\/\d{1,2}$/.test(s)) s += `/${new Date().getFullYear()}`;
+      if (/^[a-z]+\.?\s+\d{1,2}$/i.test(s)) s += ` ${new Date().getFullYear()}`;
+      const d = new Date(s.replace(/\/(\d{2})$/, '/20$1'));
+      if (!isNaN(d)) return d.toISOString().slice(0, 10);
+    }
+    return null;
+  }
+
+  function parseTile(tile) {
+    const lines = (tile.innerText || tile.textContent || '').split('\n').map(s => s.trim()).filter(Boolean);
+    const text = lines.join(' ');
+    const value = (text.match(VALUE_RE) || [''])[0].trim();
+    const img = tile.querySelector('img[alt]');
+    const merchant = (img?.alt?.trim() && img.alt.length < 60 && !/logo$/i.test(img.alt) ? img.alt.trim() : null)
+      || lines.find(l => l.length > 1 && l.length < 50 && !VALUE_RE.test(l) && !/\d{3,}|ending|\*{2,}/i.test(l) && !/^(add|activate|enroll|\+|added|activated|new|expir|ends|offer|days)/i.test(l))
+      || 'Unknown merchant';
+    return { merchant: merchant.replace(/\s+logo$/i, ''), value, expires: parseExpiry(text) };
+  }
+
+  // Find offer tiles via their add/activate buttons (and already-added badges).
+  const seen = new Map();
+  const offers = [];
+  for (const el of walk(document)) {
+    const isBtn = el.tagName === 'BUTTON' || el.getAttribute('role') === 'button'; // never links: they can navigate away
+    if (!isBtn || !visible(el)) continue;
+    const label = labelOf(el);
+    if (label.length > 80 || DANGER_RE.test(label)) continue;
+    if (el.disabled || el.form || el.closest('form') || el.closest('a') || el.getAttribute('aria-haspopup')) continue;
+    const add = ADD_RE.test(el.textContent || '') || ADD_LABEL_RE.test(el.getAttribute('aria-label') || '');
+    const done = !add && DONE_RE.test(label) && label.length < 40;
+    if (!add && !done) continue;
+    const tile = tileFor(el);
+    if (!tile) continue;
+    const tileText = tile.innerText || tile.textContent || '';
+    if (TILE_DANGER_RE.test(tileText) || !VALUE_RE.test(tileText)) continue;
+    if (seen.has(tile)) { seen.get(tile).btn = null; seen.get(tile).ambiguous = true; continue; } // two add buttons in one tile: don't guess
+    const offer = { ...parseTile(tile), added: done, btn: add ? el : null };
+    seen.set(tile, offer);
+    offers.push(offer);
+  }
+
+  if (mode === 'diagnose') {
+    // Structure only: button labels and tag/role/class names near offer-like text. No balances or account data.
+    const buttons = [];
+    for (const el of walk(document)) {
+      const isBtn = el.tagName === 'BUTTON' || el.getAttribute('role') === 'button';
+      if (!isBtn || !visible(el)) continue;
+      const label = labelOf(el).slice(0, 50).replace(/\d/g, '#');
+      if (!/add|activ|enroll|\+|offer|deal|added|save/i.test(label)) continue;
+      const tile = tileFor(el);
+      buttons.push({ label, tag: el.tagName.toLowerCase(), inOfferTile: !!tile });
+      if (buttons.length >= 25) break;
+    }
+    return { host: location.hostname, path: location.pathname.replace(/\d/g, '#'), hasHashRoute: !!location.hash, offersFound: offers.length,
+      sample: offers.slice(0, 5).map(o => ({ merchant: o.merchant, value: o.value, expires: o.expires, added: o.added, ambiguous: !!o.ambiguous })), buttons };
+  }
+
+  let clicked = 0;
+  if (mode === 'activate') {
+    for (const o of offers) {
+      if (!o.btn || clicked >= MAX_CLICKS) continue;
+      o.btn.scrollIntoView({ block: 'center' });
+      await sleep(600 + Math.random() * 900);
+      if (!o.btn.isConnected) continue;
+      o.btn.click();
+      clicked++;
+      o.added = true;
+      o.justAdded = true;
+      await sleep(1500 + Math.random() * 2500); // human pace
+    }
+  }
+  return { host: location.hostname, clicked, offers: offers.map(({ btn, ambiguous, ...o }) => ({ ...o, canAdd: !!btn })) };
+}
