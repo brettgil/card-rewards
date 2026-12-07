@@ -24,6 +24,10 @@ A separate Chrome extension in [`extension/`](extension/README.md) adds card off
 
 In the extension, Scan your bank's offers page and click "Copy offers". Paste that text into the app's Offers tab. The app then shows matching offers when you pick a store, and lists offers ending within two weeks. Offers are stored only on that device. A new paste replaces that bank's saved offers.
 
+## Sync (optional)
+
+`sync.html` syncs cards, used perks and offers through one Google Sheet. It asks Google only for `drive.file` access, so it can open only the Sheet it created or one you pick. Sign-in tokens stay in memory. Your Google client ID, API key, project number and Sheet ID are entered on each device (or through a setup link) and are never part of this repo. Only `sync.html` may load Google's scripts.
+
 ## Develop
 Static files; serve the folder with any static server. Tests: `npm test` (Node 20+, no installs).
 

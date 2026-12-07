@@ -339,6 +339,7 @@ function viewWallet() {
             onchange: e => { const v = num(e.target.value, 0.1, 5); if (v) S.cpp[id] = v; else delete S.cpp[id]; persist(); render(); } })))) : null,
     h('div', { class: 'card' },
       h('h3', {}, 'Data on this phone'),
+      h('p', {}, h('a', { class: 'btn', href: 'sync.html' }, '☁️ Sync with Google Sheet')),
       h('p', { class: 'small muted' }, 'Everything you enter is stored only in this browser on this device.'),
       h('button', { class: 'btn danger', onclick: () => { if (confirmReset()) { store.reset(); location.reload(); } } }, 'Erase my data on this phone')));
 }
@@ -499,5 +500,9 @@ try {
     h('h2', {}, 'Something went wrong'), h('p', {}, 'Your saved data on this phone could not be read.'),
     h('button', { class: 'btn danger', onclick: () => { store.reset(); location.reload(); } }, 'Reset app data')));
 }
+
+// If sync (or another tab) changed the saved data, reload it so this page never writes back an old copy.
+window.addEventListener('storage', e => { if (e.key === 'card-rewards.v1') location.reload(); });
+window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
