@@ -21,6 +21,15 @@ export async function offerPageTask(mode, opts) {
   ];
 
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  // Which card these offers belong to (Chase lists offers per card). Only a short scrambled tag of the
+  // page's account id is kept, never the id itself or any card number.
+  const acctTag = () => {
+    const q = (location.hash.split('?')[1] || location.search.slice(1));
+    const id = new URLSearchParams(q).get('accountId');
+    if (!id) return null;
+    let h = 5381; for (const c of id) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0;
+    return `card-${(h % 1679616).toString(36)}`;
+  };
   const visible = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
   const labelOf = el => `${el.getAttribute('aria-label') || ''} ${el.textContent || ''}`.replace(/\s+/g, ' ').trim();
 
@@ -70,8 +79,28 @@ export async function offerPageTask(mode, opts) {
     return { merchant: merchant.replace(/\s+logo$/i, ''), value, expires: parseExpiry(text), text: text.slice(0, 200) };
   }
 
+  // Chase: each offer is one tile (data-testid="commerce-tile") whose label reads
+  // "3 of 134 Viator 8% cash back Add offer". Clicking the tile adds the offer.
+  const IS_CHASE = /(^|\.)chase\.com$/.test(location.hostname);
+  function chaseCollect() {
+    const offers = [];
+    for (const el of document.querySelectorAll('[data-testid="commerce-tile"]')) {
+      if (!visible(el) || el.closest('[role=dialog], [aria-modal=true]')) continue;
+      const label = (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').replace(/^\d+ of \d+\s+/i, '').trim();
+      if (!label || label.length > 160 || TILE_DANGER_RE.test(label)) continue;
+      const vm = label.match(VALUE_RE);
+      if (!vm) continue;
+      const merchant = label.slice(0, vm.index).trim();
+      if (!merchant || merchant.length > 60) continue;
+      const canAdd = /\badd offer\s*$/i.test(label);
+      offers.push({ merchant, value: vm[0].trim(), expires: parseExpiry(label), added: !canAdd, btn: canAdd ? el : null, text: label });
+    }
+    return offers;
+  }
+
   // Find offer tiles via their add/activate buttons (and already-added badges).
   function collect() {
+  if (IS_CHASE && document.querySelector('[data-testid="commerce-tile"]')) return chaseCollect();
   const seen = new Map();
   const offers = [];
   for (const el of walk(document)) {
@@ -130,13 +159,64 @@ export async function offerPageTask(mode, opts) {
       buttons.push({ label, tag: el.tagName.toLowerCase(), inOfferTile: !!tile });
       if (buttons.length >= 25) break;
     }
-    return { host: location.hostname, path: location.pathname.replace(/\d/g, '#'), hasHashRoute: !!location.hash, offersFound: offers.length,
+    return { host: location.hostname, chaseTiles: IS_CHASE ? document.querySelectorAll('[data-testid="commerce-tile"]').length : undefined, path: location.pathname.replace(/\d/g, '#'), hasHashRoute: !!location.hash, offersFound: offers.length,
       sample: offers.slice(0, 5).map(o => ({ merchant: o.merchant, value: o.value, expires: o.expires, added: o.added, ambiguous: !!o.ambiguous })),
       tileText: offers.slice(0, 2).map(o => o.text), buttons };
   }
 
   let clicked = 0;
   const done = new WeakSet(); const doneNames = new Set(); const modalExp = new Map();
+  const readDialog = async () => {
+    const dlg = [...document.querySelectorAll('[role=dialog], [aria-modal=true]')].find(visible);
+    if (!dlg) return null;
+    const exp = parseExpiry(dlg.innerText || '');
+    const close = [...dlg.querySelectorAll('button')].find(b => /^(close|dismiss|done|ok|got it)$/i.test((b.getAttribute('aria-label') || b.textContent || '').trim()));
+    if (close) close.click(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await sleep(500);
+    return exp;
+  };
+  if (mode === 'activate' && IS_CHASE && offers.some(o => o.btn)) {
+    // Chase re-draws the list after each add (and may open the offer's page), so look the list up fresh each time.
+    const waitFor = async (test, ms) => { for (let t = 0; t < ms; t += 250) { if (test()) return true; await sleep(250); } return false; };
+    for (let i = 0; i < MAX_CLICKS + 20 && clicked < MAX_CLICKS; i++) {
+      const o = chaseCollect().find(x => x.btn && !doneNames.has(`${x.merchant}|${x.value}`.toLowerCase()));
+      if (!o) break;
+      const nameKey = `${o.merchant}|${o.value}`.toLowerCase();
+      doneNames.add(nameKey);
+      o.btn.scrollIntoView({ block: 'center' });
+      await sleep(600 + Math.random() * 900);
+      if (!o.btn.isConnected) continue;
+      const before = location.href;
+      // The tile is a link to "/#": stop the browser following it; Chase's own click handler still runs.
+      o.btn.addEventListener('click', e => e.preventDefault(), { once: true });
+      o.btn.click();
+      clicked++;
+      await sleep(1800);
+      if (location.href !== before) {
+        // Opened the offer's own page: read its end date, then go back to the list.
+        await sleep(1500);
+        const main = document.querySelector('main, [role=main]') || document.body;
+        const exp = parseExpiry(main.innerText || '');
+        if (exp) modalExp.set(nameKey, exp);
+        history.back();
+        await waitFor(() => document.querySelector('[data-testid="commerce-tile"]'), 10000);
+        await sleep(800);
+      } else {
+        const exp = await readDialog();
+        if (exp) modalExp.set(nameKey, exp);
+      }
+      await sleep(1500 + Math.random() * 2500); // human pace
+    }
+    offers = chaseCollect();
+    const seenNow = new Set(offers.map(o => `${o.merchant}|${o.value}`.toLowerCase()));
+    for (const o of offers) {
+      const k = `${o.merchant}|${o.value}`.toLowerCase();
+      if (doneNames.has(k)) { o.justAdded = !o.btn; if (modalExp.has(k)) o.expires = modalExp.get(k); }
+    }
+    const confirmed = offers.filter(o => o.justAdded).length;
+    return { host: location.hostname, acct: acctTag(), clicked: confirmed, tried: clicked, stillOpen: offers.filter(o => o.btn).length, seen: seenNow.size,
+      offers: offers.map(({ btn, ambiguous, text, ...o }) => ({ ...o, canAdd: !!btn })) };
+  }
   if (mode === 'activate') {
     for (let pass = 0; pass < 3; pass++) {
     const before = clicked;
@@ -153,14 +233,8 @@ export async function offerPageTask(mode, opts) {
       o.justAdded = true;
       // Some banks (e.g. Citi) open a details popup after enrolling: read its expiry date, then close it.
       await sleep(1200);
-      const dlg = [...document.querySelectorAll('[role=dialog], [aria-modal=true]')].find(visible);
-      if (dlg) {
-        const exp = parseExpiry(dlg.innerText || '');
-        if (exp) { o.expires = exp; modalExp.set(nameKey, exp); }
-        const close = [...dlg.querySelectorAll('button')].find(b => /^(close|dismiss|done|ok|got it)$/i.test((b.getAttribute('aria-label') || b.textContent || '').trim()));
-        if (close) close.click(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        await sleep(500);
-      }
+      const exp = await readDialog();
+      if (exp) { o.expires = exp; modalExp.set(nameKey, exp); }
       await sleep(1500 + Math.random() * 2500); // human pace
     }
     if (clicked === before) break;
@@ -172,5 +246,5 @@ export async function offerPageTask(mode, opts) {
       if (modalExp.has(k)) o.expires = modalExp.get(k);
     }
   }
-  return { host: location.hostname, clicked, offers: offers.map(({ btn, ambiguous, text, ...o }) => ({ ...o, canAdd: !!btn })) };
+  return { host: location.hostname, acct: acctTag(), clicked, offers: offers.map(({ btn, ambiguous, text, ...o }) => ({ ...o, canAdd: !!btn })) };
 }

@@ -3,7 +3,7 @@ import { offerPageTask } from './page.js';
 // Banks we recognise. The extension has no standing access to any site: it can only act on the
 // tab you clicked it on (Chrome's activeTab permission), and only when you press a button here.
 const BANKS = [
-  { id: 'chase', name: 'Chase', host: /(^|\.)chase\.com$/, hint: 'Open Chase Offers (Accounts → "Chase Offers" → See all).' },
+  { id: 'chase', name: 'Chase', host: /(^|\.)chase\.com$/, hint: 'Open Chase Offers → "All" (shows every offer for the card picked on the Offers page). Each Chase card has its own offers: switch the card and run again.' },
   { id: 'citi', name: 'Citi', host: /(^|\.)citi\.com$/, hint: 'Open Citi Merchant Offers. Note: Citi dining offers come from Rewards Network; enrolling can unlink this card from other Rewards Network programs (e.g. airline dining programs).' },
   { id: 'capitalone', name: 'Capital One', host: /(^|\.)capitalone(offers)?\.com$/, hint: 'Capital One Offers usually need no activation: shop through the offer link.' },
   { id: 'pnc', name: 'PNC', host: /(^|\.)pnc\.com$/, hint: 'Open PNC purchase payback offers.' },
@@ -30,23 +30,26 @@ function h(tag, attrs = {}, ...kids) {
 
 const today = () => new Date().toISOString().slice(0, 10);
 const daysUntil = d => Math.round((new Date(d) - new Date(today())) / 86400000);
-const keyOf = (bankId, o) => `${bankId}|${o.merchant.toLowerCase()}|${o.value.toLowerCase()}`;
+const keyOf = (bankId, o, acct) => `${bankId}|${acct || ''}|${o.merchant.toLowerCase()}|${o.value.toLowerCase()}`;
 
 async function getStore() { return (await chrome.storage.local.get('offers')).offers || {}; }
 
 // Merge a scan into saved offers. Offers from this bank that are no longer on the page are marked gone.
-async function mergeScan(bankId, list) {
+// Chase lists offers per card, so offers are also grouped by a scrambled card tag (acct) when the page has one.
+async function mergeScan(bankId, list, acct = null) {
   const all = await getStore();
   const seenNow = new Set();
+  acct = typeof acct === 'string' && /^card-[a-z0-9]{1,6}$/.test(acct) ? acct : null;
   for (const o of list) {
-    const k = keyOf(bankId, o);
+    const k = keyOf(bankId, o, acct);
     seenNow.add(k);
     const prev = all[k] || { firstSeen: today() };
-    all[k] = { ...prev, bank: bankId, merchant: o.merchant.slice(0, 60), value: o.value.slice(0, 40), expires: o.expires || prev.expires || null,
+    all[k] = { ...prev, bank: bankId, acct, merchant: o.merchant.slice(0, 60), value: o.value.slice(0, 40), expires: o.expires || prev.expires || null,
       added: o.added || prev.added || false, addedOn: o.justAdded ? today() : prev.addedOn || null, lastSeen: today(), gone: false };
   }
   for (const [k, o] of Object.entries(all)) {
-    if (o.bank === bankId && !seenNow.has(k)) o.gone = true;
+    if (o.bank === bankId && (o.acct || null) === acct && !seenNow.has(k)) o.gone = true;
+    if (k.split('|').length === 3) delete all[k]; // pre-0.3 keys: rebuilt on the next scan
     if (o.expires && daysUntil(o.expires) < -30) delete all[k]; // tidy old expired offers
   }
   await chrome.storage.local.set({ offers: all });
@@ -61,10 +64,10 @@ async function run(mode, confirmAfter = false) {
     const r = res?.result;
     if (!r) throw new Error('No result from the page.');
     if (mode === 'diagnose') { busy = false; return render({ diag: r }); }
-    await mergeScan(bank.id, r.offers);
+    await mergeScan(bank.id, r.offers, r.acct);
     const open = r.offers.filter(o => !o.added).length;
     busy = false;
-    render({ status: mode === 'activate' ? `✓ Activated ${r.clicked} offer${r.clicked === 1 ? '' : 's'}.` : `Found ${r.offers.length} offers, ${open} not added yet.`, canActivate: open, toAdd: r.offers.filter(o => o.canAdd && !o.added).map(o => o.merchant), confirm: confirmAfter && open > 0 });
+    render({ status: mode === 'activate' ? `✓ Activated ${r.clicked} offer${r.clicked === 1 ? '' : 's'}.${r.tried > r.clicked ? ` ${r.tried - r.clicked} didn't stick; run Activate all again.` : ''}` : `Found ${r.offers.length} offers, ${open} not added yet.`, canActivate: open, toAdd: r.offers.filter(o => o.canAdd && !o.added).map(o => o.merchant), confirm: confirmAfter && open > 0 });
   } catch (e) {
     busy = false;
     render({ error: `Couldn't read this page: ${e.message}` });
