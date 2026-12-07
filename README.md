@@ -1,0 +1,24 @@
+# Card Rewards
+
+A small personal web app that says which credit card to use for a store or category, tracks card perks and credits, and estimates what a new card would add.
+
+- No server, no accounts, no third-party scripts, no dependencies.
+- Personal data (which cards you hold, perk ticks, saved stores, spend estimates) stays in the browser's local storage on each device.
+- Saved store locations are compared on the device only and never sent anywhere.
+- Strict Content Security Policy: only files from this site can load.
+
+## Install on iPhone
+Open the site in Safari → Share → **Add to Home Screen**.
+
+## Cards
+`js/data.js` is a public catalog of 23 popular US cards (Chase, Amex, Capital One, Citi, Wells Fargo, Discover, BofA, PNC, Robinhood, Apple, Costco). Each entry links the issuer page it was checked against on 2026-12-07; terms that could not be confirmed there are listed under `verify` and shown in the app.
+
+You pick your own cards in the app's Wallet tab, or add a custom card. That list is stored only on your device.
+
+Terms change; edit rates in the Wallet tab or in `js/data.js`.
+
+## Develop
+Static files; serve the folder with any static server. Tests: `npm test` (Node 20+, no installs).
+
+## Never commit
+Emails, card numbers, account details, Google Sheet IDs, OAuth secrets or personal notes.
