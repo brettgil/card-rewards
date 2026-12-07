@@ -15,7 +15,9 @@ export async function offerPageTask(mode, opts) {
     /exp(?:ires|iring|\.)?\s*(?:on)?\s*:?\s*(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i,
     /exp(?:ires|iring|\.)?\s*(?:on)?\s*:?\s*((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s*\d{4})?)/i,
     /(?:valid|good)\s+(?:through|thru|until)\s+(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s*\d{4})?)/i,
-    /(\d{1,3})\s+days?\s+left/i,
+    /(?:ends|ending)\s*(?:on)?\s*:?\s*(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s*\d{4})?)/i,
+    /(\d{1,3})\s*d(?:ays?)?\s+(?:left|remaining)/i,
+    /(?:expires|ends)\s+in\s+(\d{1,3})\s+days?/i,
   ];
 
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -47,7 +49,7 @@ export async function offerPageTask(mode, opts) {
     for (const re of EXP_RES) {
       const m = text.match(re);
       if (!m) continue;
-      if (/days?\s+left/i.test(m[0])) { const d = new Date(); d.setDate(d.getDate() + Number(m[1])); return d.toISOString().slice(0, 10); }
+      if (/\d\s*d(ays?)?\b|days?/i.test(m[0]) && /^\d{1,3}$/.test(m[1])) { const d = new Date(); d.setDate(d.getDate() + Number(m[1])); return d.toISOString().slice(0, 10); }
       let s = m[1];
       if (/^\d{1,2}\/\d{1,2}$/.test(s)) s += `/${new Date().getFullYear()}`;
       if (/^[a-z]+\.?\s+\d{1,2}$/i.test(s)) s += ` ${new Date().getFullYear()}`;
@@ -65,10 +67,11 @@ export async function offerPageTask(mode, opts) {
     const merchant = (img?.alt?.trim() && img.alt.length < 60 && !/logo$/i.test(img.alt) ? img.alt.trim() : null)
       || lines.find(l => l.length > 1 && l.length < 50 && !VALUE_RE.test(l) && !/\d{3,}|ending|\*{2,}/i.test(l) && !/^(add|activate|enroll|\+|added|activated|new|expir|ends|offer|days)/i.test(l))
       || 'Unknown merchant';
-    return { merchant: merchant.replace(/\s+logo$/i, ''), value, expires: parseExpiry(text) };
+    return { merchant: merchant.replace(/\s+logo$/i, ''), value, expires: parseExpiry(text), text: text.slice(0, 200) };
   }
 
   // Find offer tiles via their add/activate buttons (and already-added badges).
+  function collect() {
   const seen = new Map();
   const offers = [];
   for (const el of walk(document)) {
@@ -76,6 +79,7 @@ export async function offerPageTask(mode, opts) {
     if (!isBtn || !visible(el)) continue;
     const label = labelOf(el);
     if (label.length > 80 || DANGER_RE.test(label)) continue;
+    if (el.closest('[role=dialog], [aria-modal=true], .cds-modal')) continue; // popups (e.g. 'You might also like') are not the main list
     if (el.disabled || el.form || el.closest('form') || el.closest('a') || el.getAttribute('aria-haspopup')) continue;
     const add = ADD_RE.test(el.textContent || '') || ADD_LABEL_RE.test(el.getAttribute('aria-label') || '');
     const done = !add && DONE_RE.test(label) && label.length < 40;
@@ -86,8 +90,32 @@ export async function offerPageTask(mode, opts) {
     if (TILE_DANGER_RE.test(tileText) || !VALUE_RE.test(tileText)) continue;
     if (seen.has(tile)) { seen.get(tile).btn = null; seen.get(tile).ambiguous = true; continue; } // two add buttons in one tile: don't guess
     const offer = { ...parseTile(tile), added: done, btn: add ? el : null };
+    const named = (el.getAttribute('aria-label') || '').match(/offer (?:for|from|at)\s+(.{2,60})$/i);
+    if (named) offer.merchant = named[1].trim();
     seen.set(tile, offer);
     offers.push(offer);
+  }
+  return offers;
+  }
+
+  // Many offer pages (e.g. Citi) lazy-load more tiles as you scroll down gradually. Step down the page
+  // until we reach the bottom and the number of buttons stops growing.
+  let offers = collect();
+  if (mode !== 'diagnose') {
+    const startY = window.scrollY;
+    const btnCount = () => document.querySelectorAll('button, [role=button]').length;
+    const atBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 50;
+    window.scrollTo(0, 0);
+    await sleep(500);
+    for (let i = 0, stable = 0, last = btnCount(); i < 300 && stable < 4; i++) {
+      window.scrollBy(0, Math.round(window.innerHeight * 0.8));
+      await sleep(700);
+      const n = btnCount();
+      stable = atBottom() && n === last ? stable + 1 : 0;
+      last = n;
+    }
+    offers = collect();
+    window.scrollTo(0, startY);
   }
 
   if (mode === 'diagnose') {
@@ -103,22 +131,46 @@ export async function offerPageTask(mode, opts) {
       if (buttons.length >= 25) break;
     }
     return { host: location.hostname, path: location.pathname.replace(/\d/g, '#'), hasHashRoute: !!location.hash, offersFound: offers.length,
-      sample: offers.slice(0, 5).map(o => ({ merchant: o.merchant, value: o.value, expires: o.expires, added: o.added, ambiguous: !!o.ambiguous })), buttons };
+      sample: offers.slice(0, 5).map(o => ({ merchant: o.merchant, value: o.value, expires: o.expires, added: o.added, ambiguous: !!o.ambiguous })),
+      tileText: offers.slice(0, 2).map(o => o.text), buttons };
   }
 
   let clicked = 0;
+  const done = new WeakSet(); const doneNames = new Set(); const modalExp = new Map();
   if (mode === 'activate') {
+    for (let pass = 0; pass < 3; pass++) {
+    const before = clicked;
     for (const o of offers) {
-      if (!o.btn || clicked >= MAX_CLICKS) continue;
+      const nameKey = `${o.merchant}|${o.value}`.toLowerCase();
+      if (!o.btn || o.added || clicked >= MAX_CLICKS || done.has(o.btn) || doneNames.has(nameKey)) continue;
       o.btn.scrollIntoView({ block: 'center' });
       await sleep(600 + Math.random() * 900);
       if (!o.btn.isConnected) continue;
       o.btn.click();
+      done.add(o.btn); doneNames.add(nameKey);
       clicked++;
       o.added = true;
       o.justAdded = true;
+      // Some banks (e.g. Citi) open a details popup after enrolling: read its expiry date, then close it.
+      await sleep(1200);
+      const dlg = [...document.querySelectorAll('[role=dialog], [aria-modal=true]')].find(visible);
+      if (dlg) {
+        const exp = parseExpiry(dlg.innerText || '');
+        if (exp) { o.expires = exp; modalExp.set(nameKey, exp); }
+        const close = [...dlg.querySelectorAll('button')].find(b => /^(close|dismiss|done|ok|got it)$/i.test((b.getAttribute('aria-label') || b.textContent || '').trim()));
+        if (close) close.click(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await sleep(500);
+      }
       await sleep(1500 + Math.random() * 2500); // human pace
     }
+    if (clicked === before) break;
+    offers = collect(); // lists that recycle tiles: pick up any we couldn't reach
+    }
+    for (const o of offers) {
+      const k = `${o.merchant}|${o.value}`.toLowerCase();
+      if (doneNames.has(k)) { o.added = true; o.justAdded = true; }
+      if (modalExp.has(k)) o.expires = modalExp.get(k);
+    }
   }
-  return { host: location.hostname, clicked, offers: offers.map(({ btn, ambiguous, ...o }) => ({ ...o, canAdd: !!btn })) };
+  return { host: location.hostname, clicked, offers: offers.map(({ btn, ambiguous, text, ...o }) => ({ ...o, canAdd: !!btn })) };
 }

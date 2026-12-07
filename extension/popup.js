@@ -4,7 +4,7 @@ import { offerPageTask } from './page.js';
 // tab you clicked it on (Chrome's activeTab permission), and only when you press a button here.
 const BANKS = [
   { id: 'chase', name: 'Chase', host: /(^|\.)chase\.com$/, hint: 'Open Chase Offers (Accounts → "Chase Offers" → See all).' },
-  { id: 'citi', name: 'Citi', host: /(^|\.)citi\.com$/, hint: 'Open Citi Merchant Offers from your card\'s page.' },
+  { id: 'citi', name: 'Citi', host: /(^|\.)citi\.com$/, hint: 'Open Citi Merchant Offers. Note: Citi dining offers come from Rewards Network; enrolling can unlink this card from other Rewards Network programs (e.g. airline dining programs).' },
   { id: 'capitalone', name: 'Capital One', host: /(^|\.)capitalone(offers)?\.com$/, hint: 'Capital One Offers usually need no activation: shop through the offer link.' },
   { id: 'pnc', name: 'PNC', host: /(^|\.)pnc\.com$/, hint: 'Open PNC purchase payback offers.' },
   { id: 'amex', name: 'American Express', host: /(^|\.)americanexpress\.com$/, hint: 'Open Amex Offers (Offers → See all).' },
@@ -86,7 +86,7 @@ async function render(state = {}) {
             run('activate');
           } }, state.confirm ? `Yes, add ${state.canActivate} offers` : 'Activate all'),
           h('button', { onclick: () => run('diagnose'), disabled: busy, title: 'Reads page structure only. Clicks nothing.' }, 'Test page')),
-        state.confirm ? h('p', { class: 'small muted' }, `Will add: ${(state.toAdd || []).join(', ')}. One click every few seconds, on this tab only. Keep this popup open.`) : null),
+        state.confirm ? h('p', { class: 'small muted' }, `Will add ${(state.toAdd || []).length}: ${(state.toAdd || []).slice(0, 8).join(', ')}${(state.toAdd || []).length > 8 ? ` and ${state.toAdd.length - 8} more` : ''}. One click every few seconds (about ${Math.ceil((state.toAdd || []).length * 5 / 60)} min), on this tab only. Keep this popup open.`) : null),
     state.status ? h('p', { class: 'ok' }, state.status) : null,
     state.error ? h('p', { class: 'warn' }, state.error) : null,
     state.diag ? viewDiag(state.diag) : null,

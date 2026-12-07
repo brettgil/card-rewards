@@ -10,4 +10,22 @@
 <div class="tile"><div>Card ending 1234</div><div>Earn 2% cash back</div><button>Add to card</button></div>
 <div class="tile"><div>Lowes</div><div>4% back</div><button>Add to card</button><button aria-label="Add offer to second card">Add offer</button></div>
 <script>document.addEventListener('click', e => { if (e.target.closest('button,[role=button]')) { window.clicks=(window.clicks||[]); window.clicks.push(e.target.closest('button,[role=button]').textContent||e.target.getAttribute('aria-label')); e.target.closest('button,[role=button]').textContent='Added'; } });</script>
+<script>
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !/Enroll in Offer/.test(b.getAttribute('aria-label')||'')) return;
+  const m = document.createElement('div'); m.setAttribute('role','dialog'); m.setAttribute('aria-modal','true'); m.id='modal';
+  m.innerHTML = '<div>Enrolled</div><div>Expires Jan 21, 2027</div><h3>You might also like</h3><div class="tile"><div>Other</div><div>5% Back</div><button aria-label="Enroll in Offer for Other">+</button></div><button aria-label="Close">x</button>';
+  m.querySelector('[aria-label=Close]').onclick = () => { window.closed=(window.closed||0)+1; m.remove(); };
+  document.body.append(m);
+}, true);
+</script>
 </body></html>
+<script>
+let n = 0;
+window.addEventListener('scroll', () => {
+  if (n >= 10 || window.innerHeight + window.scrollY < document.body.scrollHeight - 5) return;
+  for (let i = 0; i < 5; i++, n++) { const d = document.createElement('div'); d.className = 'tile';
+    d.innerHTML = `<div>Lazy Shop ${n}</div><div>${n + 2}% back</div><div>${n + 3}d left</div><button aria-label="Enroll in Offer for Lazy Shop ${n}">Enroll</button>`; document.querySelector('section').append(d); }
+});
+</script>
+<div style="height:2000px"></div>
