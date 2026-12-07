@@ -44,27 +44,61 @@ function viewFind() {
       h('p', {}, 'Go to Wallet and add the cards you carry. They\'re saved only on this phone.'),
       h('button', { class: 'btn', onclick: () => { ui.tab = 'wallet'; ui.addOpen = true; render(); } }, 'Open Wallet')));
   }
+  // Selected store/category banner: always shows what the app is answering for.
+  const selected = ui.cat ? h('div', { class: 'selected' },
+    h('div', {}, h('div', { class: 'label' }, ui.merchant ? 'Shopping at' : 'Category'),
+      h('div', { class: 'sel-name' }, ui.merchant ? `📍 ${ui.merchant.name}` : catLabel(ui.cat)),
+      ui.merchant ? h('div', { class: 'small muted' }, `Counts as: ${catLabel(ui.cat)}`) : null),
+    h('button', { class: 'btn', onclick: clearPick }, 'Change')) : null;
+
+  const sugg = h('div', { class: 'sugg', role: 'listbox' });
   const input = h('input', {
-    type: 'search', placeholder: 'Store name, e.g. Shell or Costco', value: ui.query, autocomplete: 'off', list: 'merchants', 'aria-label': 'Store name',
-    oninput: e => { ui.query = e.target.value; const m = findMerchant(ui.query); if (m && m.name.toLowerCase() === ui.query.trim().toLowerCase()) pickMerchant(m); },
-    onkeydown: e => { if (e.key === 'Enter') { const m = findMerchant(ui.query); if (m) pickMerchant(m); else { ui.nearMsg = 'Not in the list. Pick a category below.'; render(); } } },
+    type: 'search', placeholder: 'Type the store you\'re at, e.g. Shell', value: ui.query, autocomplete: 'off', 'aria-label': 'Store name',
+    oninput: e => { ui.query = e.target.value; ui.unknown = false; fillSuggestions(sugg, ui.query); },
+    onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); const list = matches(ui.query); if (list.length) pickMatch(list[0]); else if (ui.query.trim()) { ui.unknown = true; render(); } } },
   });
-  const datalist = h('datalist', { id: 'merchants' }, MERCHANTS.map(m => h('option', { value: m.name })), state.stores.map(s => h('option', { value: s.name })));
+  fillSuggestions(sugg, ui.cat ? '' : ui.query);
+
   const tiles = h('div', { class: 'tiles' }, CATEGORIES.map(c =>
-    h('button', { class: 'tile' + (ui.cat === c.id && !ui.merchant ? ' on' : ''), onclick: () => { ui.cat = c.id; ui.merchant = null; ui.query = ''; render(); window.scrollTo(0, 0); } },
+    h('button', { class: 'tile' + (ui.cat === c.id ? ' on' : ''), onclick: () => {
+      if (ui.unknown && ui.query.trim()) { ui.merchant = { name: clean(ui.query, 60), cat: c.id, networks: null, note: '' }; ui.unknown = false; }
+      else { ui.merchant = null; ui.query = ''; }
+      ui.cat = c.id; render(); window.scrollTo(0, 0); } },
       h('span', { class: 'ico' }, c.icon), h('span', {}, c.label))));
   const abroad = h('label', { class: 'switch' },
     h('input', { type: 'checkbox', checked: ui.abroad, onchange: e => { ui.abroad = e.target.checked; render(); } }),
     h('span', {}, 'I\'m abroad (hide cards with foreign fees)'));
   return h('section', {},
-    h('div', { class: 'searchrow' }, input, datalist),
-    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: nearMe }, '📍 Am I at a saved store?'), abroad),
-    ui.nearMsg ? h('p', { class: 'hint' }, ui.nearMsg) : null,
-    ui.cat ? viewResult() : null,
+    selected ? [selected, viewResult()] : [
+      h('div', { class: 'searchrow' }, input, sugg),
+      ui.unknown ? h('p', { class: 'warn small' }, `"${clean(ui.query, 60)}" isn't in the list. Tap the category it belongs to below.`) : null,
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: nearMe }, '📍 Am I at a saved store?')),
+      ui.nearMsg ? h('p', { class: 'hint' }, ui.nearMsg) : null],
+    h('div', { class: 'row' }, abroad),
     rotatingReminder(),
-    h('h2', {}, 'Categories'), tiles,
+    h('h2', {}, ui.unknown ? 'Which category is it?' : 'Or pick a category'), tiles,
     viewSavedStores());
 }
+
+function clearPick() { ui.cat = null; ui.merchant = null; ui.query = ''; ui.unknown = false; ui.nearMsg = ''; render(); setTimeout(() => document.querySelector('[aria-label="Store name"]')?.focus(), 0); }
+
+function matches(q) {
+  const s = q.trim().toLowerCase();
+  if (!s) return [];
+  const saved = state.stores.filter(x => x.name.toLowerCase().includes(s)).map(x => ({ kind: 'saved', name: x.name, cat: x.cat, store: x }));
+  const known = MERCHANTS.filter(m => m.name.toLowerCase().includes(s))
+    .sort((a, b) => a.name.toLowerCase().startsWith(s) === b.name.toLowerCase().startsWith(s) ? 0 : a.name.toLowerCase().startsWith(s) ? -1 : 1)
+    .map(m => ({ kind: 'merchant', name: m.name, cat: m.cat, merchant: m }));
+  return [...saved, ...known].slice(0, 6);
+}
+
+function fillSuggestions(box, q) {
+  const list = matches(q);
+  box.replaceChildren(...list.map(x => h('button', { class: 'sugg-item', role: 'option', onclick: () => pickMatch(x) },
+    h('span', {}, x.kind === 'saved' ? `⭐ ${x.name}` : x.name), h('span', { class: 'muted small' }, catLabel(x.cat)))));
+}
+
+function pickMatch(x) { if (x.kind === 'saved') pickStore(x.store); else pickMerchant(x.merchant); }
 
 function rotatingReminder() {
   const q = quarterKey();
@@ -73,17 +107,15 @@ function rotatingReminder() {
   return h('p', { class: 'warn small' }, `Set this quarter's 5% categories in Wallet: ${due.map(c => c.name).join(', ')}`);
 }
 
-function pickMerchant(m) { ui.merchant = m; ui.cat = m.cat; ui.query = m.name; ui.nearMsg = ''; render(); }
+function pickMerchant(m) { ui.merchant = m; ui.cat = m.cat; ui.query = m.name; ui.nearMsg = ''; ui.unknown = false; render(); window.scrollTo(0, 0); }
 
 function viewResult() {
   const { ranked, excluded } = rank(ui.cat, { abroad: ui.abroad, merchant: ui.merchant }, S);
-  const title = ui.merchant ? `${ui.merchant.name} · ${catLabel(ui.cat)}` : catLabel(ui.cat);
   const [best, ...rest] = ranked;
   return h('div', { class: 'result' },
-    h('h2', {}, title),
     ui.merchant?.note ? h('p', { class: 'warn' }, ui.merchant.note) : null,
     best ? h('div', { class: 'best' },
-      h('div', { class: 'label' }, 'Use'),
+      h('div', { class: 'label' }, 'Pay with'),
       h('div', { class: 'name' }, best.card.name),
       h('div', { class: 'earn' }, `${best.earn} ≈ ${trim(best.cents)}¢ per $1`),
       h('div', { class: 'why' }, best.why)) : h('p', { class: 'warn' }, 'None of your cards fit.'),
@@ -95,13 +127,16 @@ function viewResult() {
 
 // Saved stores: coordinates stay on this phone only.
 function viewSavedStores() {
-  const nameIn = h('input', { type: 'text', placeholder: 'Store name', list: 'merchants', maxLength: 60, 'aria-label': 'Store to save' });
+  const nameIn = h('input', { type: 'text', placeholder: 'Store name', list: 'merchants', maxLength: 60, 'aria-label': 'Store to save', value: ui.merchant?.name || '' });
+  const datalist = h('datalist', { id: 'merchants' }, MERCHANTS.map(m => h('option', { value: m.name })));
   const catSel = h('select', { 'aria-label': 'Category' }, CATEGORIES.map(c => h('option', { value: c.id }, c.label)));
   nameIn.addEventListener('change', () => { const m = findMerchant(nameIn.value); if (m) catSel.value = m.cat; });
-  return h('details', { class: 'stores' },
+  if (ui.merchant) catSel.value = ui.cat;
+  return h('details', { class: 'stores', open: ui.storesOpen || null, ontoggle: e => { ui.storesOpen = e.target.open; } },
     h('summary', {}, `Saved stores (${state.stores.length}) · kept on this phone only`),
     h('p', { class: 'muted small' }, 'Standing in a store you visit often? Save it here. Next time, "Am I at a saved store?" finds it. Your location is checked on this phone and never sent anywhere.'),
-    h('div', { class: 'row' }, nameIn, catSel, h('button', { class: 'btn', onclick: () => saveHere(clean(nameIn.value, 60), catSel.value) }, 'Save this store')),
+    h('div', { class: 'row' }, nameIn, datalist, catSel, h('button', { class: 'btn', onclick: () => saveHere(clean(nameIn.value, 60), catSel.value) }, 'Save this store')),
+    ui.saveMsg ? h('p', { class: ui.saveOk ? 'ok small' : 'warn small', role: 'status' }, ui.saveMsg) : null,
     h('ul', { class: 'list' }, state.stores.map(s =>
       h('li', {}, h('button', { class: 'link', onclick: () => pickStore(s) }, s.name), ` · ${catLabel(s.cat)} `,
         h('button', { class: 'x', 'aria-label': `Delete ${s.name}`, onclick: () => { state.stores = state.stores.filter(x => x.id !== s.id); persist(); render(); } }, '✕')))));
@@ -110,7 +145,7 @@ function viewSavedStores() {
 function pickStore(s) {
   const m = findMerchant(s.name);
   ui.merchant = m && m.name.toLowerCase() === s.name.toLowerCase() ? m : { name: s.name, cat: s.cat, networks: null, note: '' };
-  ui.cat = s.cat; ui.query = s.name; render();
+  ui.cat = s.cat; ui.query = s.name; ui.unknown = false; render(); window.scrollTo(0, 0);
 }
 
 function getPos() {
@@ -121,12 +156,17 @@ function getPos() {
 }
 
 async function saveHere(name, cat) {
-  if (!name) { ui.nearMsg = 'Type the store name first.'; return render(); }
+  ui.storesOpen = true; ui.saveOk = false;
+  if (!name) { ui.saveMsg = 'Type the store name first.'; return render(); }
+  ui.saveMsg = 'Getting your location…'; render();
   try {
     const c = await getPos();
-    state.stores.push({ id: Date.now().toString(36), name, cat, lat: +c.latitude.toFixed(4), lon: +c.longitude.toFixed(4) });
-    persist(); ui.nearMsg = `Saved ${name}.`;
-  } catch (e) { ui.nearMsg = `Couldn't get location: ${e.message || 'permission denied'}`; }
+    const store = { id: Date.now().toString(36), name, cat, lat: +c.latitude.toFixed(4), lon: +c.longitude.toFixed(4) };
+    state.stores.push(store); persist();
+    ui.saveOk = true; ui.saveMsg = `✓ Saved ${name}. Next time, tap "Am I at a saved store?" here.`;
+    toast(`Saved ${name}`);
+    pickStore(store); return;
+  } catch (e) { ui.saveMsg = `Couldn't get your location (${e.message || 'permission denied'}). Allow location for this site and try again.`; }
   render();
 }
 

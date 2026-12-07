@@ -1,5 +1,5 @@
 // Offline cache for the app shell. Only same-origin files; nothing else is fetched.
-const CACHE = 'card-rewards-v2';
+const CACHE = 'card-rewards-v3';
 const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/data.js', 'js/engine.js', 'js/store.js',
   'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
