@@ -159,3 +159,11 @@ html, body { height: auto; }
 body { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; padding-bottom: 0; }
 main { flex: 1 0 auto; width: 100%; }
 nav { position: sticky; bottom: 0; z-index: 5; }
+/* Home-screen app: fixed-height shell sized by JS (--app-h), <main> scrolls, tab bar at the real bottom. */
+html.standalone, html.standalone body { overflow: hidden; height: var(--app-h, 100vh); }
+html.standalone body { min-height: 0; }
+html.standalone header, html.standalone nav { flex: none; }
+html.standalone main { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; max-width: none; padding-left: max(14px, calc((100% - 640px) / 2)); padding-right: max(14px, calc((100% - 640px) / 2)); }
+html.standalone nav { position: static; }
+html.standalone .stickybar { position: sticky; bottom: -12px; margin: 0 -14px; }
+html.standalone .overlay { bottom: auto; height: var(--app-h, 100vh); }

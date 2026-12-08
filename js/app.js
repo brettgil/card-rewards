@@ -69,7 +69,7 @@ function viewShop() {
     h('h2', { class: 'ask' }, 'Where are you shopping?'),
     h('div', { class: 'searchrow' }, input, sugg),
     off ? h('div', { class: 'setupbox' },
-      h('button', { class: 'btn primary big', onclick: () => { ui.setup = true; render(); window.scrollTo(0, 0); } }, '🔒 Set up your cards'),
+      h('button', { class: 'btn primary big', onclick: () => { ui.setup = true; render(); toTop(); } }, '🔒 Set up your cards'),
       h('p', { class: 'small muted' }, 'Pick the cards you carry (about a minute). Already set up on your computer? ',
         h('a', { href: 'sync.html' }, 'Get them from your Google Sheet'), '.')) : null,
     ui.unknown ? h('p', { class: 'warn small' }, `"${clean(ui.query, 60)}" isn't in the list. Tap the kind of store it is:`) : null,
@@ -93,7 +93,7 @@ function viewShop() {
 function pickCategory(id) {
   if (ui.unknown && ui.query.trim()) { ui.merchant = { name: clean(ui.query, 60), cat: id, networks: null, note: '' }; addRecent(ui.merchant.name, id); }
   else { ui.merchant = null; ui.query = ''; }
-  ui.unknown = false; ui.travelOpen = false; ui.cat = id; render(); window.scrollTo(0, 0);
+  ui.unknown = false; ui.travelOpen = false; ui.cat = id; render(); toTop();
 }
 
 function addRecent(name, cat) {
@@ -108,10 +108,10 @@ function pickRecent(r) {
   if (s) return pickStore(s);
   const m = findMerchant(r.name);
   if (m && m.name.toLowerCase() === r.name.toLowerCase()) return pickMerchant(m);
-  ui.merchant = { name: r.name, cat: r.cat, networks: null, note: '' }; ui.cat = r.cat; ui.query = ''; addRecent(r.name, r.cat); render(); window.scrollTo(0, 0);
+  ui.merchant = { name: r.name, cat: r.cat, networks: null, note: '' }; ui.cat = r.cat; ui.query = ''; addRecent(r.name, r.cat); render(); toTop();
 }
 
-function clearPick() { ui.cat = null; ui.merchant = null; ui.query = ''; ui.unknown = false; ui.nearMsg = ''; ui.saveMsg = ''; ui.allOpen = false; render(); window.scrollTo(0, 0); }
+function clearPick() { ui.cat = null; ui.merchant = null; ui.query = ''; ui.unknown = false; ui.nearMsg = ''; ui.saveMsg = ''; ui.allOpen = false; render(); toTop(); }
 
 function matches(q) {
   const s = q.trim().toLowerCase();
@@ -138,7 +138,7 @@ function rotatingReminder() {
   return h('p', { class: 'warn small' }, `Set this quarter's 5% categories in My cards: ${due.map(c => c.name).join(', ')}`);
 }
 
-function pickMerchant(m) { ui.merchant = m; ui.cat = m.cat; ui.query = ''; ui.nearMsg = ''; ui.unknown = false; addRecent(m.name, m.cat); render(); window.scrollTo(0, 0); }
+function pickMerchant(m) { ui.merchant = m; ui.cat = m.cat; ui.query = ''; ui.nearMsg = ''; ui.unknown = false; addRecent(m.name, m.cat); render(); toTop(); }
 
 const rateTxt = (card, rate) => `${trim(rate)}${card.currency === 'cash' ? '%' : 'X'}`;
 
@@ -210,7 +210,7 @@ function viewSetup() {
     S.custom.length ? h('p', { class: 'small' }, `Custom: ${S.custom.map(c => c.name).join(', ')}`) : null,
     ui.custom ? h('div', { class: 'card' }, viewCustomForm()) : h('button', { class: 'link', onclick: () => { ui.custom = true; render(); } }, 'My card isn\'t listed'),
     h('div', { class: 'stickybar' },
-      h('button', { class: 'btn primary big', disabled: !n, onclick: () => { ui.setup = false; ui.tour = state.tourSeen ? 0 : 1; ui.tab = 'shop'; render(); window.scrollTo(0, 0); } },
+      h('button', { class: 'btn primary big', disabled: !n, onclick: () => { ui.setup = false; ui.tour = state.tourSeen ? 0 : 1; ui.tab = 'shop'; render(); toTop(); } },
         n ? `Done: ${n} card${n === 1 ? '' : 's'} →` : 'Tick at least one card'),
       myCards(S).length ? null : h('button', { class: 'link', onclick: () => { ui.setup = false; render(); } }, 'Cancel')));
 }
@@ -285,7 +285,7 @@ function viewSavedStores() {
 function pickStore(s) {
   const m = findMerchant(s.name);
   ui.merchant = m && m.name.toLowerCase() === s.name.toLowerCase() ? m : { name: s.name, cat: s.cat, networks: null, note: '' };
-  ui.cat = s.cat; ui.query = ''; ui.unknown = false; addRecent(s.name, s.cat); render(); window.scrollTo(0, 0);
+  ui.cat = s.cat; ui.query = ''; ui.unknown = false; addRecent(s.name, s.cat); render(); toTop();
 }
 
 function getPos() {
@@ -390,21 +390,21 @@ function bestFor(card) {
 }
 
 function viewCards() {
-  if (ui.sub === 'whatif') return h('section', {}, h('button', { class: 'link', onclick: () => { ui.sub = null; render(); window.scrollTo(0, 0); } }, '← My cards'), viewWhatIf());
+  if (ui.sub === 'whatif') return h('section', {}, h('button', { class: 'link', onclick: () => { ui.sub = null; render(); toTop(); } }, '← My cards'), viewWhatIf());
   const open = myCards(S).find(c => c.id === ui.cardOpen);
-  if (open) return h('section', {}, h('button', { class: 'link', onclick: () => { ui.cardOpen = null; render(); window.scrollTo(0, 0); } }, '← All my cards'), viewMyCard(open));
+  if (open) return h('section', {}, h('button', { class: 'link', onclick: () => { ui.cardOpen = null; render(); toTop(); } }, '← All my cards'), viewMyCard(open));
   const mine = myCards(S);
   const usedCurrencies = new Set(mine.filter(c => !c.custom).map(c => c.currency));
   const perkCards = mine.filter(c => (c.perks || []).length);
   const now = new Date();
   return h('section', {},
     h('h2', {}, `My cards (${mine.length})`),
-    mine.length ? h('div', { class: 'cardlist' }, mine.map(c => h('button', { class: 'cardrow', onclick: () => { ui.cardOpen = c.id; render(); window.scrollTo(0, 0); } },
+    mine.length ? h('div', { class: 'cardlist' }, mine.map(c => h('button', { class: 'cardrow', onclick: () => { ui.cardOpen = c.id; render(); toTop(); } },
       h('span', {}, h('b', {}, c.name), h('span', { class: 'muted small' }, ` · ${c.annualFee ? money(c.annualFee) + '/yr' : 'no fee'}${c.foreignFee ? '' : ' · no foreign fee'}`),
         h('div', { class: 'small' }, (bestFor(c).length ? 'Best for ' + bestFor(c).join(', ') + ' · ' : '') + `${rateTxt(c, c.base)} everything else`)),
       h('span', { class: 'chev', 'aria-hidden': 'true' }, '›'))))
       : h('p', { class: 'muted' }, 'No cards yet.'),
-    h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => { ui.setup = true; render(); window.scrollTo(0, 0); } }, mine.length ? '✏️ Add or remove cards' : '🔒 Set up your cards')),
+    h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => { ui.setup = true; render(); toTop(); } }, mine.length ? '✏️ Add or remove cards' : '🔒 Set up your cards')),
     perkCards.length ? [h('h2', {}, 'Perks and credits'),
       h('p', { class: 'muted small' }, 'Tick a perk once you\'ve used it. It unticks itself when it resets.'),
       perkCards.map(card => h('div', { class: 'card' }, h('h3', {}, card.name),
@@ -413,7 +413,7 @@ function viewCards() {
         h('ul', { class: 'perks' }, card.perks.map(p => viewPerk(card, p, now)))))] : null,
     h('h2', {}, 'More'),
     h('div', { class: 'card menu' },
-      h('button', { class: 'cardrow', onclick: () => { ui.sub = 'whatif'; render(); window.scrollTo(0, 0); } }, h('span', {}, '➕ Thinking about a new card? Compare it'), h('span', { class: 'chev' }, '›')),
+      h('button', { class: 'cardrow', onclick: () => { ui.sub = 'whatif'; render(); toTop(); } }, h('span', {}, '➕ Thinking about a new card? Compare it'), h('span', { class: 'chev' }, '›')),
       h('a', { class: 'cardrow', href: 'sync.html' }, h('span', {}, '☁️ Sync with Google Sheet'), h('span', { class: 'chev' }, '›')),
       h('button', { class: 'cardrow', onclick: () => { ui.tour = 1; render(); } }, h('span', {}, '❓ Show the quick tour'), h('span', { class: 'chev' }, '›'))),
     h('details', { class: 'card' }, h('summary', {}, 'Settings'),
@@ -568,6 +568,21 @@ function viewWhatIf() {
 
 
 // ---------- Shell ----------
+// Home-screen app on iPhone: CSS viewport units can come up short by the status bar, leaving the tab bar
+// floating. Size the app to the real screen and scroll inside <main> so the tab bar sits at the bottom edge.
+const STANDALONE = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+function fitScreen() {
+  if (!STANDALONE) return;
+  const portrait = innerHeight >= innerWidth;
+  const full = Math.max(innerHeight, portrait ? Math.max(screen.height, screen.width) : Math.min(screen.height, screen.width));
+  document.documentElement.classList.add('standalone');
+  document.documentElement.style.setProperty('--app-h', `${full}px`);
+}
+fitScreen();
+addEventListener('resize', fitScreen);
+addEventListener('orientationchange', () => setTimeout(fitScreen, 300));
+function toTop() { window.scrollTo(0, 0); const m = document.getElementById('main'); if (m) m.scrollTop = 0; }
+
 const TABS = [['shop', '🛒', 'Shop'], ['deals', '🏷️', 'Deals'], ['cards', '💳', 'My cards']];
 
 function render() {
@@ -583,7 +598,7 @@ function render() {
       h('button', { class: 'hdr-btn', 'aria-label': 'Quick tour', onclick: () => { ui.tour = 1; render(); } }, '?')));
   document.getElementById('nav').replaceChildren(...TABS.map(([id, ico, label]) =>
     h('button', { class: ui.tab === id && !ui.setup ? 'on' : '', 'aria-current': ui.tab === id && !ui.setup ? 'page' : null,
-      onclick: () => { if (id === 'shop' && ui.tab === 'shop') { ui.cat = null; ui.merchant = null; } ui.setup = false; ui.cardOpen = null; ui.sub = null; ui.tab = id; render(); window.scrollTo(0, 0); } },
+      onclick: () => { if (id === 'shop' && ui.tab === 'shop') { ui.cat = null; ui.merchant = null; } ui.setup = false; ui.cardOpen = null; ui.sub = null; ui.tab = id; render(); toTop(); } },
       h('span', { class: 'ico' }, ico), h('span', {}, label))));
 }
 
