@@ -22,3 +22,12 @@ test('sanitize drops hostile or malformed data from the Sheet', () => {
   assert.deepEqual(Object.keys(s.offers[0]).sort(), ['added', 'bank', 'expires', 'merchant', 'value']);
   assert.deepEqual(sanitize(null).settings.mine, []);
 });
+
+test('sanitize keeps only well-formed recent stores, tour flag and what-if', () => {
+  const s = sanitize({ recent: [{ name: 'Costco', cat: 'grocery' }, { name: 'X', cat: 'nope' }, { name: '', cat: 'gas' }, 'str', { name: 'a'.repeat(61), cat: 'gas' }],
+    tourSeen: 'yes', whatif: { pick: { x: 1 }, rate: 99, fee: 10, spend: { gas: 100, bad: 'x', __proto__: { p: 1 } }, extra: 1 } });
+  assert.deepEqual(s.recent, [{ name: 'Costco', cat: 'grocery' }]);
+  assert.equal(s.tourSeen, false);
+  assert.deepEqual(s.whatif, { pick: 'flat', rate: 3, fee: 10, spend: { gas: 100 } });
+  assert.equal(sanitize({ tourSeen: true }).tourSeen, true);
+});

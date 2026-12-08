@@ -7,9 +7,10 @@ import { BANKS, parseOffers, mergeOffers, offersFor, expiringSoon, daysLeft, tod
 if (window.top !== window.self) { document.documentElement.replaceChildren(); throw new Error('framed'); }
 
 const state = store.load();
-const ui = { tab: state.settings.mine.length || state.settings.custom.length ? 'find' : 'wallet', cat: null, merchant: null, abroad: false, query: '', nearMsg: '', addOpen: false };
+const ui = { tab: 'shop', cat: null, merchant: null, abroad: false, query: '', nearMsg: '', setup: false, tour: 0 };
 const persist = () => store.save(state);
 const S = state.settings;
+if (myCards(S).length && !state.tourSeen) ui.tour = 1;
 
 // Safe element builder: text is always set with textContent, never parsed as HTML.
 function h(tag, attrs = {}, ...kids) {
@@ -21,7 +22,7 @@ function h(tag, attrs = {}, ...kids) {
     else if (k in el && k !== 'list') el[k] = v;
     else el.setAttribute(k, v === true ? '' : v);
   }
-  for (const kid of kids.flat()) {
+  for (const kid of kids.flat(Infinity)) {
     if (kid == null || kid === false) continue;
     el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   }
@@ -32,56 +33,85 @@ const money = n => `$${Number(n).toLocaleString(undefined, { maximumFractionDigi
 const num = (v, lo, hi) => { const x = parseFloat(v); return Number.isFinite(x) && x >= lo && x <= hi ? x : null; };
 const clean = (s, max) => String(s || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, max);
 
-// ---------- Find ----------
+// ---------- Shop (home screen) ----------
+const QUICK = ['grocery', 'gas', 'dining', 'amazon', 'online_shopping', 'drugstore', '_travel', 'other'];
+const TRAVEL = ['united', 'airfare', 'hotel', 'car_rental', 'transit', 'inflight', 'travel', 'chase_travel', 'citi_travel', 'c1_travel', 'amex_travel'];
+const catById = id => CATEGORIES.find(c => c.id === id);
+const ISSUER_BANK = { Chase: 'chase', Citi: 'citi', 'Capital One': 'capitalone', PNC: 'pnc', 'American Express': 'amex', 'Bank of America': 'bofa', 'Wells Fargo': 'wellsfargo' };
+const locked = () => !myCards(S).length;
+
 function findMerchant(q) {
   const s = q.trim().toLowerCase();
   if (!s) return null;
   return MERCHANTS.find(m => m.name.toLowerCase() === s) || MERCHANTS.find(m => m.name.toLowerCase().startsWith(s)) || null;
 }
 
-function viewFind() {
-  if (!myCards(S).length) {
-    return h('section', {}, h('div', { class: 'card' }, h('h2', {}, 'Pick your cards first'),
-      h('p', {}, 'Go to Wallet and add the cards you carry. They\'re saved only on this phone.'),
-      h('button', { class: 'btn', onclick: () => { ui.tab = 'wallet'; ui.addOpen = true; render(); } }, 'Open Wallet')));
-  }
-  // Selected store/category banner: always shows what the app is answering for.
-  const selected = ui.cat ? h('div', { class: 'selected' },
-    h('div', {}, h('div', { class: 'label' }, ui.merchant ? 'Shopping at' : 'Category'),
-      h('div', { class: 'sel-name' }, ui.merchant ? `📍 ${ui.merchant.name}` : catLabel(ui.cat)),
-      ui.merchant ? h('div', { class: 'small muted' }, `Counts as: ${catLabel(ui.cat)}`) : null),
-    h('button', { class: 'btn', onclick: clearPick }, 'Change')) : null;
-
+function viewShop() {
+  if (ui.cat) return viewAnswer();
+  const off = locked();
   const sugg = h('div', { class: 'sugg', role: 'listbox' });
   const input = h('input', {
-    type: 'search', placeholder: 'Type the store you\'re at, e.g. Shell', value: ui.query, autocomplete: 'off', 'aria-label': 'Store name',
+    type: 'search', class: 'bigsearch', placeholder: off ? 'Set up your cards first' : 'Type a store, e.g. Costco', value: ui.query, autocomplete: 'off',
+    'aria-label': 'Store name', disabled: off,
     oninput: e => { ui.query = e.target.value; ui.unknown = false; fillSuggestions(sugg, ui.query); },
     onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); const list = matches(ui.query); if (list.length) pickMatch(list[0]); else if (ui.query.trim()) { ui.unknown = true; render(); } } },
   });
-  fillSuggestions(sugg, ui.cat ? '' : ui.query);
-
-  const tiles = h('div', { class: 'tiles' }, CATEGORIES.map(c =>
-    h('button', { class: 'tile' + (ui.cat === c.id ? ' on' : ''), onclick: () => {
-      if (ui.unknown && ui.query.trim()) { ui.merchant = { name: clean(ui.query, 60), cat: c.id, networks: null, note: '' }; ui.unknown = false; }
-      else { ui.merchant = null; ui.query = ''; }
-      ui.cat = c.id; render(); window.scrollTo(0, 0); } },
-      h('span', { class: 'ico' }, c.icon), h('span', {}, c.label))));
-  const abroad = h('label', { class: 'switch' },
-    h('input', { type: 'checkbox', checked: ui.abroad, onchange: e => { ui.abroad = e.target.checked; render(); } }),
-    h('span', {}, 'I\'m abroad (hide cards with foreign fees)'));
-  return h('section', {},
-    selected ? [selected, viewResult()] : [
-      h('div', { class: 'searchrow' }, input, sugg),
-      ui.unknown ? h('p', { class: 'warn small' }, `"${clean(ui.query, 60)}" isn't in the list. Tap the category it belongs to below.`) : null,
-      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: nearMe }, '📍 Am I at a saved store?')),
-      ui.nearMsg ? h('p', { class: 'hint' }, ui.nearMsg) : null],
-    h('div', { class: 'row' }, abroad),
-    rotatingReminder(),
-    h('h2', {}, ui.unknown ? 'Which category is it?' : 'Or pick a category'), tiles,
-    viewSavedStores());
+  fillSuggestions(sugg, ui.query);
+  const catBtn = id => {
+    if (id === '_travel') return h('button', { class: 'tile' + (ui.travelOpen ? ' on' : ''), disabled: off, 'aria-expanded': String(!!ui.travelOpen),
+      onclick: () => { ui.travelOpen = !ui.travelOpen; render(); } }, h('span', { class: 'ico' }, '✈️'), h('span', {}, 'Travel'));
+    const c = catById(id);
+    return h('button', { class: 'tile', disabled: off, onclick: () => pickCategory(id) },
+      h('span', { class: 'ico' }, c.icon), h('span', {}, id === 'other' ? 'Anything else' : c.label));
+  };
+  const rest = CATEGORIES.filter(c => !QUICK.includes(c.id) && !TRAVEL.includes(c.id));
+  return h('section', { class: 'shop' + (off ? ' locked' : '') },
+    h('h2', { class: 'ask' }, 'Where are you shopping?'),
+    h('div', { class: 'searchrow' }, input, sugg),
+    off ? h('div', { class: 'setupbox' },
+      h('button', { class: 'btn primary big', onclick: () => { ui.setup = true; render(); window.scrollTo(0, 0); } }, '🔒 Set up your cards'),
+      h('p', { class: 'small muted' }, 'Pick the cards you carry (about a minute). Already set up on your computer? ',
+        h('a', { href: 'sync.html' }, 'Get them from your Google Sheet'), '.')) : null,
+    ui.unknown ? h('p', { class: 'warn small' }, `"${clean(ui.query, 60)}" isn't in the list. Tap the kind of store it is:`) : null,
+    !off && state.stores.length ? h('div', { class: 'row' }, h('button', { class: 'btn', onclick: nearMe }, '📍 Use my location')) : null,
+    ui.nearMsg ? h('p', { class: 'hint', role: 'status' }, ui.nearMsg) : null,
+    !off && state.recent.length && !ui.unknown ? h('div', {}, h('div', { class: 'label' }, 'Recent'),
+      h('div', { class: 'chips' }, state.recent.map(r => h('button', { class: 'chip', onclick: () => pickRecent(r) }, r.name)))) : null,
+    h('div', { class: 'label' }, ui.unknown ? 'What kind of store?' : 'Or tap a category'),
+    h('div', { class: 'tiles quick' }, QUICK.map(catBtn)),
+    ui.travelOpen ? h('div', { class: 'tiles sub' }, TRAVEL.map(id => { const c = catById(id);
+      return h('button', { class: 'tile', disabled: off, onclick: () => pickCategory(id) }, h('span', { class: 'ico' }, c.icon), h('span', {}, c.label)); })) : null,
+    h('details', { class: 'more', open: ui.moreOpen || null, ontoggle: e => { ui.moreOpen = e.target.open; } },
+      h('summary', {}, 'More categories'),
+      h('div', { class: 'tiles sub' }, rest.map(c => h('button', { class: 'tile', disabled: off, onclick: () => pickCategory(c.id) }, h('span', { class: 'ico' }, c.icon), h('span', {}, c.label))))),
+    !off ? h('label', { class: 'switch' },
+      h('input', { type: 'checkbox', checked: ui.abroad, onchange: e => { ui.abroad = e.target.checked; render(); } }),
+      h('span', {}, 'I\'m outside the US (skip cards with foreign fees)')) : null,
+    !off ? rotatingReminder() : null);
 }
 
-function clearPick() { ui.cat = null; ui.merchant = null; ui.query = ''; ui.unknown = false; ui.nearMsg = ''; render(); setTimeout(() => document.querySelector('[aria-label="Store name"]')?.focus(), 0); }
+function pickCategory(id) {
+  if (ui.unknown && ui.query.trim()) { ui.merchant = { name: clean(ui.query, 60), cat: id, networks: null, note: '' }; addRecent(ui.merchant.name, id); }
+  else { ui.merchant = null; ui.query = ''; }
+  ui.unknown = false; ui.travelOpen = false; ui.cat = id; render(); window.scrollTo(0, 0);
+}
+
+function addRecent(name, cat) {
+  const n = clean(name, 60);
+  if (!n || !catById(cat)) return;
+  state.recent = [{ name: n, cat }, ...state.recent.filter(r => r.name.toLowerCase() !== n.toLowerCase())].slice(0, 8);
+  persist();
+}
+
+function pickRecent(r) {
+  const s = state.stores.find(x => x.name.toLowerCase() === r.name.toLowerCase());
+  if (s) return pickStore(s);
+  const m = findMerchant(r.name);
+  if (m && m.name.toLowerCase() === r.name.toLowerCase()) return pickMerchant(m);
+  ui.merchant = { name: r.name, cat: r.cat, networks: null, note: '' }; ui.cat = r.cat; ui.query = ''; addRecent(r.name, r.cat); render(); window.scrollTo(0, 0);
+}
+
+function clearPick() { ui.cat = null; ui.merchant = null; ui.query = ''; ui.unknown = false; ui.nearMsg = ''; ui.saveMsg = ''; ui.allOpen = false; render(); window.scrollTo(0, 0); }
 
 function matches(q) {
   const s = q.trim().toLowerCase();
@@ -105,35 +135,54 @@ function rotatingReminder() {
   const q = quarterKey();
   const due = myCards(S).filter(c => c.rules.some(r => r.rotating) && S.rotating[c.id]?.q !== q);
   if (!due.length) return null;
-  return h('p', { class: 'warn small' }, `Set this quarter's 5% categories in Wallet: ${due.map(c => c.name).join(', ')}`);
+  return h('p', { class: 'warn small' }, `Set this quarter's 5% categories in My cards: ${due.map(c => c.name).join(', ')}`);
 }
 
-function pickMerchant(m) { ui.merchant = m; ui.cat = m.cat; ui.query = m.name; ui.nearMsg = ''; ui.unknown = false; render(); window.scrollTo(0, 0); }
+function pickMerchant(m) { ui.merchant = m; ui.cat = m.cat; ui.query = ''; ui.nearMsg = ''; ui.unknown = false; addRecent(m.name, m.cat); render(); window.scrollTo(0, 0); }
 
-function viewResult() {
+const rateTxt = (card, rate) => `${trim(rate)}${card.currency === 'cash' ? '%' : 'X'}`;
+
+function viewAnswer() {
   const { ranked, excluded } = rank(ui.cat, { abroad: ui.abroad, merchant: ui.merchant }, S);
   const [best, ...rest] = ranked;
-  return h('div', { class: 'result' },
-    ui.merchant?.note ? h('p', { class: 'warn' }, ui.merchant.note) : null,
+  const name = ui.merchant?.name;
+  const deals = name ? offersFor(name, state.offers) : [];
+  const bestBank = best ? ISSUER_BANK[best.card.issuer] : null;
+  const onBest = deals.filter(o => o.bank === bestBank);
+  const elsewhere = deals.filter(o => o.bank !== bestBank);
+  const saved = name && state.stores.some(s => s.name.toLowerCase() === name.toLowerCase());
+  const shown = ui.allOpen ? rest : rest.slice(0, 2);
+  return h('section', { class: 'answer' },
+    h('div', { class: 'selected' },
+      h('div', {}, h('div', { class: 'label' }, name ? 'You\'re at' : 'Buying'),
+        h('div', { class: 'sel-name' }, name || `${catById(ui.cat)?.icon || ''} ${catLabel(ui.cat)}`),
+        name ? h('div', { class: 'small muted' }, `Counts as ${catLabel(ui.cat)}${ui.abroad ? ' · outside the US' : ''}`) : ui.abroad ? h('div', { class: 'small muted' }, 'Outside the US') : null),
+      h('button', { class: 'btn', onclick: clearPick }, 'Change')),
+    ui.merchant?.note ? h('p', { class: 'warn small' }, ui.merchant.note) : null,
     best ? h('div', { class: 'best' },
       h('div', { class: 'label' }, 'Pay with'),
       h('div', { class: 'name' }, best.card.name),
-      h('div', { class: 'earn' }, `${best.earn} ≈ ${trim(best.cents)}¢ per $1`),
-      h('div', { class: 'why' }, best.why)) : h('p', { class: 'warn' }, 'None of your cards fit.'),
-    rest.length ? h('ol', { class: 'rest', start: 2 }, rest.map(r =>
-      h('li', {}, h('b', {}, r.card.name), ` · ${trim(r.cents)}¢ · `, h('span', { class: 'muted' }, r.why)))) : null,
-    excluded.length ? h('p', { class: 'muted small' }, 'Skipped: ', excluded.map(x => `${x.card.name} (${x.why})`).join('; ')) : null,
-    best?.capped ? h('p', { class: 'muted small' }, 'This bonus has a spending cap. Once you hit it, the next card down wins.') : null,
-    ui.merchant ? viewStoreOffers(ui.merchant.name) : null);
+      h('div', { class: 'earn' }, `${best.earn} · about ${trim(best.cents)}¢ back per $1`),
+      h('div', { class: 'why' }, best.why),
+      onBest.map(o => h('div', { class: 'deal' }, `🏷️ Deal on this card: ${o.value || 'offer'}`, o.added ? ' · ✓ added' : ' · add it on the bank site first', dealEnds(o)))) : h('p', { class: 'warn' }, 'None of your cards fit here.'),
+    best?.capped ? h('p', { class: 'muted small' }, 'This bonus has a yearly spending cap. Once you hit it, use the next card.') : null,
+    elsewhere.length ? h('div', { class: 'card offers' },
+      h('h3', {}, `🏷️ Deals here on your other cards`),
+      h('ul', { class: 'list' }, elsewhere.map(viewOfferItem)),
+      h('p', { class: 'muted small' }, 'A deal only pays on its own card, once added. A big one can beat the card above.')) : null,
+    name && state.offers.length && !deals.length ? h('p', { class: 'muted small' }, `No saved card deals at ${name}.`) : null,
+    rest.length ? h('div', { class: 'card' }, h('h3', {}, 'Next best'),
+      h('ol', { class: 'rest', start: 2 }, shown.map(r => h('li', {}, h('b', {}, r.card.name), ` · ${trim(r.cents)}¢ · `, h('span', { class: 'muted small' }, r.why)))),
+      rest.length > 2 ? h('button', { class: 'link', onclick: () => { ui.allOpen = !ui.allOpen; render(); } }, ui.allOpen ? 'Show less' : `Show all ${ranked.length} cards`) : null,
+      ui.allOpen && excluded.length ? h('p', { class: 'muted small' }, 'Skipped: ', excluded.map(x => `${x.card.name} (${x.why})`).join('; ')) : null) : null,
+    name && !saved ? h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => saveHere(name, ui.cat) }, '⭐ Save this store\'s location'),
+      h('span', { class: 'muted small' }, 'Next time "Use my location" finds it. Stays on this phone.')) : null,
+    ui.saveMsg ? h('p', { class: ui.saveOk ? 'ok small' : 'warn small', role: 'status' }, ui.saveMsg) : null);
 }
 
-function viewStoreOffers(name) {
-  const list = offersFor(name, state.offers);
-  if (!list.length) return state.offers.length ? h('p', { class: 'muted small' }, `No saved card offers for ${name}.`) : null;
-  return h('div', { class: 'card offers' },
-    h('h3', {}, `🏷️ Card offers at ${name}`),
-    h('ul', { class: 'list' }, list.map(viewOfferItem)),
-    h('p', { class: 'muted small' }, 'An offer only pays on the card it belongs to, and only once added. This can beat the card above.'));
+function dealEnds(o) {
+  const d = daysLeft(o, todayStr());
+  return d == null ? '' : d === 0 ? ' · ends today' : ` · ends in ${d} day${d === 1 ? '' : 's'}`;
 }
 
 function viewOfferItem(o) {
@@ -143,6 +192,48 @@ function viewOfferItem(o) {
     h('div', { class: 'small ' + (o.added ? 'ok' : 'warn') }, o.added ? '✓ Added' : 'Not added yet: add it on the bank site first'),
     h('div', { class: 'muted small' }, d == null ? 'No end date shown' : d === 0 ? 'Ends today' : `Ends ${o.expires} (${d} day${d === 1 ? '' : 's'})`));
 }
+
+// ---------- First-run setup and tour ----------
+function viewSetup() {
+  const have = new Set(S.mine);
+  const issuers = [...new Set(CARDS.map(c => c.issuer))];
+  const n = myCards(S).length;
+  return h('section', { class: 'setup' },
+    h('p', { class: 'label' }, 'Setup · step 1 of 2'),
+    h('h2', { class: 'ask' }, 'Which cards do you carry?'),
+    h('p', { class: 'muted small' }, 'Tick each one. Only the card name is saved, on this phone. Never a card number.'),
+    issuers.map(iss => h('div', { class: 'card' }, h('h3', {}, iss),
+      CARDS.filter(c => c.issuer === iss).map(c => h('label', { class: 'pick' },
+        h('input', { type: 'checkbox', checked: have.has(c.id), onchange: e => {
+          S.mine = e.target.checked ? [...new Set([...S.mine, c.id])] : S.mine.filter(x => x !== c.id); persist(); render(); } }),
+        h('span', {}, c.name, h('span', { class: 'muted small' }, c.annualFee ? ` · ${money(c.annualFee)}/yr` : ' · no annual fee')))))),
+    S.custom.length ? h('p', { class: 'small' }, `Custom: ${S.custom.map(c => c.name).join(', ')}`) : null,
+    ui.custom ? h('div', { class: 'card' }, viewCustomForm()) : h('button', { class: 'link', onclick: () => { ui.custom = true; render(); } }, 'My card isn\'t listed'),
+    h('div', { class: 'stickybar' },
+      h('button', { class: 'btn primary big', disabled: !n, onclick: () => { ui.setup = false; ui.tour = state.tourSeen ? 0 : 1; ui.tab = 'shop'; render(); window.scrollTo(0, 0); } },
+        n ? `Done: ${n} card${n === 1 ? '' : 's'} →` : 'Tick at least one card'),
+      myCards(S).length ? null : h('button', { class: 'link', onclick: () => { ui.setup = false; render(); } }, 'Cancel')));
+}
+
+const TOUR = [
+  ['🛒', 'Where are you shopping?', 'Open the app at the checkout. Type the store, or tap a category like Gas or Dining.'],
+  ['💳', 'Pay with', 'You get the one card to use, how much it earns, and any deal your bank has at that store.'],
+  ['🏷️', 'Deals and sync', 'The Card Rewards Chrome extension saves your bank deals on your computer. Tap ☁️ at the top to bring them to this phone. My cards has your perks and settings.'],
+];
+
+function viewTour() {
+  const i = ui.tour - 1;
+  const [ico, title, body] = TOUR[i];
+  const end = () => { ui.tour = 0; state.tourSeen = true; persist(); render(); };
+  return h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Quick tour' },
+    h('div', { class: 'tour' },
+      h('p', { class: 'label' }, `Quick tour · ${i + 1} of ${TOUR.length}`),
+      h('div', { class: 'tour-ico' }, ico), h('h2', {}, title), h('p', {}, body),
+      h('div', { class: 'row end' },
+        h('button', { class: 'link', onclick: end }, 'Skip'),
+        h('button', { class: 'btn primary', onclick: () => { if (i + 1 < TOUR.length) { ui.tour++; render(); } else end(); } }, i + 1 < TOUR.length ? 'Next' : 'Got it'))));
+}
+
 
 // ---------- Offers ----------
 function viewOffers() {
@@ -168,13 +259,13 @@ function viewOffers() {
     oninput: e => fill(e.target.value) });
   fill(ui.offerQuery || '');
   return h('section', {},
-    h('h2', {}, 'Card offers'),
+    h('h2', {}, 'Deals from your cards'),
     live.length ? h('p', { class: 'small' }, `${live.length} offers saved`, byBank.length ? ` (${byBank.map(([b, n]) => `${BANKS[b]} ${n}`).join(', ')})` : '',
-      state.offersAt ? ` · updated ${state.offersAt}` : '') : h('p', { class: 'muted small' }, 'No offers yet. On your computer: open the bank\'s offers page, click the extension, Scan, then "Copy offers". Paste it below.'),
+      state.offersAt ? ` · updated ${state.offersAt}` : '') : h('p', { class: 'muted small' }, 'No deals yet. On your computer, open your bank\'s offers page and use the Card Rewards extension: Scan, then Save to Sheet. Then tap ☁️ at the top of this app.'),
     live.length ? [search, resultsBox] : null,
     soon.length ? h('div', { class: 'card' }, h('h3', {}, `⏳ Ending in the next 2 weeks (${soon.length})`), h('ul', { class: 'list' }, soon.slice(0, 40).map(viewOfferItem))) : null,
-    h('details', { class: 'card', open: !live.length || null },
-      h('summary', {}, 'Paste offers from the extension'),
+    h('details', { class: 'card' },
+      h('summary', {}, 'Or paste offers copied from the extension'),
       h('p', { class: 'muted small' }, 'A new paste replaces that bank\'s saved offers. Kept on this device only.'),
       box, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: doImport }, 'Save offers')),
       ui.offerMsg ? h('p', { class: ui.offerOk ? 'ok small' : 'warn small', role: 'status' }, ui.offerMsg) : null),
@@ -182,26 +273,19 @@ function viewOffers() {
 }
 
 // Saved stores: coordinates stay on this phone only.
+
+// Saved stores: coordinates stay on this phone only.
 function viewSavedStores() {
-  const nameIn = h('input', { type: 'text', placeholder: 'Store name', list: 'merchants', maxLength: 60, 'aria-label': 'Store to save', value: ui.merchant?.name || '' });
-  const datalist = h('datalist', { id: 'merchants' }, MERCHANTS.map(m => h('option', { value: m.name })));
-  const catSel = h('select', { 'aria-label': 'Category' }, CATEGORIES.map(c => h('option', { value: c.id }, c.label)));
-  nameIn.addEventListener('change', () => { const m = findMerchant(nameIn.value); if (m) catSel.value = m.cat; });
-  if (ui.merchant) catSel.value = ui.cat;
-  return h('details', { class: 'stores', open: ui.storesOpen || null, ontoggle: e => { ui.storesOpen = e.target.open; } },
-    h('summary', {}, `Saved stores (${state.stores.length}) · kept on this phone only`),
-    h('p', { class: 'muted small' }, 'Standing in a store you visit often? Save it here. Next time, "Am I at a saved store?" finds it. Your location is checked on this phone and never sent anywhere.'),
-    h('div', { class: 'row' }, nameIn, datalist, catSel, h('button', { class: 'btn', onclick: () => saveHere(clean(nameIn.value, 60), catSel.value) }, 'Save this store')),
-    ui.saveMsg ? h('p', { class: ui.saveOk ? 'ok small' : 'warn small', role: 'status' }, ui.saveMsg) : null,
-    h('ul', { class: 'list' }, state.stores.map(s =>
-      h('li', {}, h('button', { class: 'link', onclick: () => pickStore(s) }, s.name), ` · ${catLabel(s.cat)} `,
-        h('button', { class: 'x', 'aria-label': `Delete ${s.name}`, onclick: () => { state.stores = state.stores.filter(x => x.id !== s.id); persist(); render(); } }, '✕')))));
+  if (!state.stores.length) return h('p', { class: 'muted small' }, 'No saved stores. At a store you visit often, pick it on Shop and tap "Save this store\'s location".');
+  return h('ul', { class: 'list' }, state.stores.map(s =>
+    h('li', {}, `${s.name} · ${catLabel(s.cat)} `,
+      h('button', { class: 'x', 'aria-label': `Delete ${s.name}`, onclick: () => { state.stores = state.stores.filter(x => x.id !== s.id); persist(); render(); } }, '✕'))));
 }
 
 function pickStore(s) {
   const m = findMerchant(s.name);
   ui.merchant = m && m.name.toLowerCase() === s.name.toLowerCase() ? m : { name: s.name, cat: s.cat, networks: null, note: '' };
-  ui.cat = s.cat; ui.query = s.name; ui.unknown = false; render(); window.scrollTo(0, 0);
+  ui.cat = s.cat; ui.query = ''; ui.unknown = false; addRecent(s.name, s.cat); render(); window.scrollTo(0, 0);
 }
 
 function getPos() {
@@ -212,19 +296,16 @@ function getPos() {
 }
 
 async function saveHere(name, cat) {
-  ui.storesOpen = true; ui.saveOk = false;
-  if (!name) { ui.saveMsg = 'Type the store name first.'; return render(); }
+  ui.saveOk = false;
   ui.saveMsg = 'Getting your location…'; render();
   try {
     const c = await getPos();
-    const store = { id: Date.now().toString(36), name, cat, lat: +c.latitude.toFixed(4), lon: +c.longitude.toFixed(4) };
-    state.stores.push(store); persist();
-    ui.saveOk = true; ui.saveMsg = `✓ Saved ${name}. Next time, tap "Am I at a saved store?" here.`;
-    toast(`Saved ${name}`);
-    pickStore(store); return;
+    state.stores.push({ id: Date.now().toString(36), name: clean(name, 60), cat, lat: +c.latitude.toFixed(4), lon: +c.longitude.toFixed(4) }); persist();
+    ui.saveOk = true; ui.saveMsg = `✓ Saved. Next time here, tap "Use my location".`;
   } catch (e) { ui.saveMsg = `Couldn't get your location (${e.message || 'permission denied'}). Allow location for this site and try again.`; }
   render();
 }
+
 
 function meters(a, b) {
   const R = 6371000, r = x => x * Math.PI / 180;
@@ -246,6 +327,7 @@ async function nearMe() {
   render();
 }
 
+
 // ---------- Perks ----------
 function annivMonth(cardId) { const m = Number(S.anniversary?.[cardId]); return m >= 1 && m <= 12 ? m : null; }
 
@@ -266,21 +348,9 @@ function period(perk, cardId, now = new Date()) {
   }
 }
 
-const fmtDate = d => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
-function viewPerks() {
-  const now = new Date();
-  const cards = myCards(S).filter(c => (c.perks || []).length || c.annualFee);
-  return h('section', {},
-    h('h2', {}, 'Perks and credits'),
-    cards.length ? h('p', { class: 'muted small' }, 'Tick a perk once you\'ve used it. It unticks itself when it resets. Set each card\'s anniversary month in Wallet for exact dates.')
-      : h('p', { class: 'muted' }, 'None of your cards have credits to track.'),
-    cards.map(card => h('div', { class: 'card' },
-      h('h3', {}, card.name),
-      card.annualFee ? h('p', { class: 'small' }, `Annual fee ${money(card.annualFee)} · `,
-        annivMonth(card.id) ? `due ${fmtDate(nextAnniv(card.id, now))}` : h('span', { class: 'warn' }, 'set anniversary month in Wallet')) : null,
-      h('ul', { class: 'perks' }, (card.perks || []).map(p => viewPerk(card, p, now))))));
-}
+
+const fmtDate = d => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
 function nextAnniv(cardId, now) {
   const am = annivMonth(cardId); const y = now.getFullYear();
@@ -312,6 +382,54 @@ function viewPerk(card, p, now) {
     p.note ? h('div', { class: 'muted small' }, p.note) : null);
 }
 
+
+// ---------- My cards ----------
+function bestFor(card) {
+  return card.rules.filter(r => !r.choice && !r.rotating && r.rate > card.base && !/_travel$/.test(r.cat)).sort((a, b) => b.rate - a.rate).slice(0, 3)
+    .map(r => `${rateTxt(card, r.rate)} ${r.merchants ? r.merchants[0] : catLabel(r.cat)}`);
+}
+
+function viewCards() {
+  if (ui.sub === 'whatif') return h('section', {}, h('button', { class: 'link', onclick: () => { ui.sub = null; render(); window.scrollTo(0, 0); } }, '← My cards'), viewWhatIf());
+  const open = myCards(S).find(c => c.id === ui.cardOpen);
+  if (open) return h('section', {}, h('button', { class: 'link', onclick: () => { ui.cardOpen = null; render(); window.scrollTo(0, 0); } }, '← All my cards'), viewMyCard(open));
+  const mine = myCards(S);
+  const usedCurrencies = new Set(mine.filter(c => !c.custom).map(c => c.currency));
+  const perkCards = mine.filter(c => (c.perks || []).length);
+  const now = new Date();
+  return h('section', {},
+    h('h2', {}, `My cards (${mine.length})`),
+    mine.length ? h('div', { class: 'cardlist' }, mine.map(c => h('button', { class: 'cardrow', onclick: () => { ui.cardOpen = c.id; render(); window.scrollTo(0, 0); } },
+      h('span', {}, h('b', {}, c.name), h('span', { class: 'muted small' }, ` · ${c.annualFee ? money(c.annualFee) + '/yr' : 'no fee'}${c.foreignFee ? '' : ' · no foreign fee'}`),
+        h('div', { class: 'small' }, (bestFor(c).length ? 'Best for ' + bestFor(c).join(', ') + ' · ' : '') + `${rateTxt(c, c.base)} everything else`)),
+      h('span', { class: 'chev', 'aria-hidden': 'true' }, '›'))))
+      : h('p', { class: 'muted' }, 'No cards yet.'),
+    h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => { ui.setup = true; render(); window.scrollTo(0, 0); } }, mine.length ? '✏️ Add or remove cards' : '🔒 Set up your cards')),
+    perkCards.length ? [h('h2', {}, 'Perks and credits'),
+      h('p', { class: 'muted small' }, 'Tick a perk once you\'ve used it. It unticks itself when it resets.'),
+      perkCards.map(card => h('div', { class: 'card' }, h('h3', {}, card.name),
+        card.annualFee ? h('p', { class: 'small' }, `Annual fee ${money(card.annualFee)} · `,
+          annivMonth(card.id) ? `due ${fmtDate(nextAnniv(card.id, now))}` : h('button', { class: 'link', onclick: () => { ui.cardOpen = card.id; render(); } }, 'set the month it\'s due')) : null,
+        h('ul', { class: 'perks' }, card.perks.map(p => viewPerk(card, p, now)))))] : null,
+    h('h2', {}, 'More'),
+    h('div', { class: 'card menu' },
+      h('button', { class: 'cardrow', onclick: () => { ui.sub = 'whatif'; render(); window.scrollTo(0, 0); } }, h('span', {}, '➕ Thinking about a new card? Compare it'), h('span', { class: 'chev' }, '›')),
+      h('a', { class: 'cardrow', href: 'sync.html' }, h('span', {}, '☁️ Sync with Google Sheet'), h('span', { class: 'chev' }, '›')),
+      h('button', { class: 'cardrow', onclick: () => { ui.tour = 1; render(); } }, h('span', {}, '❓ Show the quick tour'), h('span', { class: 'chev' }, '›'))),
+    h('details', { class: 'card' }, h('summary', {}, 'Settings'),
+      [...usedCurrencies].some(id => !CURRENCIES[id]?.fixed) ? [h('h3', {}, 'Point values (¢ per point or mile)'),
+        h('p', { class: 'muted small' }, 'What a point is worth to you. 1¢ = cashing out.'),
+        Object.entries(CURRENCIES).filter(([id, c]) => !c.fixed && usedCurrencies.has(id)).map(([id, c]) =>
+          h('label', { class: 'field' }, h('span', {}, c.label),
+            h('input', { type: 'number', step: '0.1', min: '0.1', max: '5', inputmode: 'decimal', value: S.cpp[id] ?? c.cpp,
+              onchange: e => { const v = num(e.target.value, 0.1, 5); if (v) S.cpp[id] = v; else delete S.cpp[id]; persist(); render(); } })))] : null,
+      h('h3', {}, `Saved store locations (${state.stores.length})`), viewSavedStores(),
+      h('h3', {}, 'Data on this phone'),
+      h('p', { class: 'small muted' }, 'Your cards, perks and deals are stored only in this browser, plus your Google Sheet if you sync.'),
+      h('button', { class: 'btn danger', onclick: () => { if (confirmReset()) { store.reset(); location.reload(); } } }, 'Erase my data on this phone')));
+}
+
+
 // ---------- Wallet ----------
 const MONTHS = ['—', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -322,27 +440,6 @@ function removeCard(card) {
   persist(); render();
 }
 
-function viewWallet() {
-  const mine = myCards(S);
-  const usedCurrencies = new Set(mine.filter(c => !c.custom).map(c => c.currency));
-  return h('section', {},
-    h('h2', {}, `My cards (${mine.length})`),
-    h('p', { class: 'muted small' }, 'Your card list is saved only on this phone.'),
-    mine.map(viewMyCard),
-    viewAddCard(),
-    [...usedCurrencies].some(id => !CURRENCIES[id]?.fixed) ? h('div', { class: 'card' },
-      h('h3', {}, 'Point values (¢ per point/mile)'),
-      h('p', { class: 'muted small' }, 'How much a point is worth to you. 1¢ = cashing out.'),
-      Object.entries(CURRENCIES).filter(([id, c]) => !c.fixed && usedCurrencies.has(id)).map(([id, c]) =>
-        h('label', { class: 'field' }, h('span', {}, c.label),
-          h('input', { type: 'number', step: '0.1', min: '0.1', max: '5', inputmode: 'decimal', value: S.cpp[id] ?? c.cpp,
-            onchange: e => { const v = num(e.target.value, 0.1, 5); if (v) S.cpp[id] = v; else delete S.cpp[id]; persist(); render(); } })))) : null,
-    h('div', { class: 'card' },
-      h('h3', {}, 'Data on this phone'),
-      h('p', {}, h('a', { class: 'btn', href: 'sync.html' }, '☁️ Sync with Google Sheet')),
-      h('p', { class: 'small muted' }, 'Everything you enter is stored only in this browser on this device.'),
-      h('button', { class: 'btn danger', onclick: () => { if (confirmReset()) { store.reset(); location.reload(); } } }, 'Erase my data on this phone')));
-}
 
 function viewMyCard(card) {
   const q = quarterKey();
@@ -361,6 +458,10 @@ function viewMyCard(card) {
         h('input', { type: 'checkbox', checked: rot.includes(c), onchange: e => {
           const set = new Set(rot); e.target.checked ? set.add(c) : set.delete(c);
           S.rotating[card.id] = { q, cats: [...set] }; persist(); render(); } }), catLabel(c))))) : null,
+    h('ul', {}, card.rules.filter(r => !r.choice && !r.rotating).map((r, _, __, i = card.rules.indexOf(r)) =>
+      h('li', {}, h('b', {}, rateTxt(card, S.rates[card.id]?.[i] ?? r.rate)), ` ${r.merchants ? r.merchants.slice(0, 3).join(', ') + (r.merchants.length > 3 ? '…' : '') : catLabel(r.cat)}`)),
+      h('li', {}, h('b', {}, rateTxt(card, card.base)), ' everything else')),
+    h('details', { class: 'small' }, h('summary', {}, 'Change rates (if your bank changed them)'),
     h('ul', { class: 'small' }, card.rules.filter(r => !r.choice && !r.rotating).map(r => {
       const i = card.rules.indexOf(r);
       const o = S.rates[card.id]?.[i];
@@ -369,26 +470,13 @@ function viewMyCard(card) {
           onchange: e => { const v = num(e.target.value, 0, 20); S.rates[card.id] ??= {};
             if (v != null && v !== r.rate) S.rates[card.id][i] = v; else delete S.rates[card.id][i]; persist(); render(); } }),
         r.note ? ` · ${r.note}` : '');
-    }), h('li', {}, `Everything else: ${trim(card.base)}${card.currency === 'cash' ? '%' : 'X'}`)),
+    }))),
     (card.notes || []).length ? h('ul', { class: 'small muted' }, card.notes.map(n => h('li', {}, n))) : null,
     (card.verify || []).length ? h('p', { class: 'small warn' }, `⚠ Not confirmed on issuer site: ${card.verify.join('; ')}`) : null,
     card.annualFee || (card.perks || []).some(p => p.period === 'anniversary') ? h('label', { class: 'field' }, h('span', {}, 'Anniversary month'),
       h('select', { onchange: e => { const v = Number(e.target.value); if (v) S.anniversary[card.id] = v; else delete S.anniversary[card.id]; persist(); render(); } },
         MONTHS.map((m, i) => h('option', { value: i, selected: (annivMonth(card.id) || 0) === i }, m)))) : null,
     card.src && !card.custom ? h('p', { class: 'small muted' }, `Terms checked ${'2026-12-07'} on ${new URL(card.src).hostname}`) : null);
-}
-
-function viewAddCard() {
-  const have = new Set(S.mine);
-  const issuers = [...new Set(CARDS.map(c => c.issuer))];
-  const sel = h('select', { 'aria-label': 'Card to add' }, h('option', { value: '' }, 'Choose a card…'),
-    issuers.map(iss => h('optgroup', { label: iss }, CARDS.filter(c => c.issuer === iss && !have.has(c.id)).map(c => h('option', { value: c.id }, c.name)))),
-    h('option', { value: '__custom' }, 'My card isn\'t listed (custom)…'));
-  sel.addEventListener('change', () => {
-    if (sel.value === '__custom') { ui.custom = true; render(); return; }
-    if (sel.value) { S.mine.push(sel.value); persist(); render(); }
-  });
-  return h('div', { class: 'card add' }, h('h3', {}, '➕ Add a card'), sel, ui.custom ? viewCustomForm() : null);
 }
 
 function viewCustomForm() {
@@ -478,17 +566,24 @@ function viewWhatIf() {
     h('p', { class: 'muted small' }, 'Estimate ignores spending caps, credits and travel protections. Check the card\'s terms and any membership it requires.'));
 }
 
+
 // ---------- Shell ----------
-const TABS = [['find', '🔎', 'Find'], ['offers', '🏷️', 'Offers'], ['perks', '🎟️', 'Perks'], ['wallet', '💳', 'Wallet'], ['whatif', '➕', 'What-if']];
+const TABS = [['shop', '🛒', 'Shop'], ['deals', '🏷️', 'Deals'], ['cards', '💳', 'My cards']];
 
 function render() {
   const main = document.getElementById('main');
-  const views = { find: viewFind, offers: viewOffers, perks: viewPerks, wallet: viewWallet, whatif: viewWhatIf };
+  const views = { shop: viewShop, deals: viewOffers, cards: viewCards };
   const focusedId = document.activeElement?.getAttribute('aria-label');
-  main.replaceChildren(views[ui.tab]());
+  main.replaceChildren(ui.setup ? viewSetup() : views[ui.tab](), ui.tour ? viewTour() : '');
   if (focusedId) main.querySelector(`[aria-label="${CSS.escape(focusedId)}"]`)?.focus();
+  document.querySelector('header').replaceChildren(
+    h('button', { class: 'hdr-title', onclick: () => { ui.setup = false; ui.tab = 'shop'; clearPick(); } }, '💳 Card Rewards'),
+    h('span', { class: 'hdr-btns' },
+      h('a', { class: 'hdr-btn', href: 'sync.html', 'aria-label': 'Sync with Google Sheet' }, '☁️'),
+      h('button', { class: 'hdr-btn', 'aria-label': 'Quick tour', onclick: () => { ui.tour = 1; render(); } }, '?')));
   document.getElementById('nav').replaceChildren(...TABS.map(([id, ico, label]) =>
-    h('button', { class: ui.tab === id ? 'on' : '', 'aria-current': ui.tab === id ? 'page' : null, onclick: () => { ui.tab = id; render(); window.scrollTo(0, 0); } },
+    h('button', { class: ui.tab === id && !ui.setup ? 'on' : '', 'aria-current': ui.tab === id && !ui.setup ? 'page' : null,
+      onclick: () => { if (id === 'shop' && ui.tab === 'shop') { ui.cat = null; ui.merchant = null; } ui.setup = false; ui.cardOpen = null; ui.sub = null; ui.tab = id; render(); window.scrollTo(0, 0); } },
       h('span', { class: 'ico' }, ico), h('span', {}, label))));
 }
 

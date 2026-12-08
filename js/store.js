@@ -1,8 +1,9 @@
 // All personal data stays in this browser's localStorage on this device.
 import { cleanOffer } from './offers.js';
-import { CARDS } from './data.js';
+import { CARDS, CATEGORIES } from './data.js';
 
 const CARD_IDS = new Set(CARDS.map(c => c.id));
+const CAT_IDS = new Set(CATEGORIES.map(c => c.id));
 const CUSTOM_ID = /^custom_[a-z0-9]{1,20}$/;
 
 const KEY = 'card-rewards.v1';
@@ -43,6 +44,8 @@ const DEFAULTS = () => ({
   offers: [],
   offersAt: null,
   whatif: { pick: 'flat', rate: 3, fee: 0, spend: {} },
+  recent: [],
+  tourSeen: false,
 });
 
 export function load() {
@@ -76,7 +79,9 @@ export function sanitize(data) {
       stores: arr(data.stores).filter(goodStore),
       offers: arr(data.offers).map(cleanOffer).filter(Boolean).slice(0, 2000),
       offersAt: typeof data.offersAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.offersAt) ? data.offersAt : null,
-      whatif: { ...d.whatif, ...obj(data.whatif), spend: obj(obj(data.whatif).spend) },
+      recent: arr(data.recent).filter(r => r && str(r.name, 60) && CAT_IDS.has(r.cat)).slice(0, 8).map(r => ({ name: r.name.replace(/[\u0000-\u001f]/g, ''), cat: r.cat })),
+      tourSeen: data.tourSeen === true,
+      whatif: (w => ({ pick: str(w.pick, 40) ? w.pick : 'flat', rate: numIn(0, 10)(w.rate) ?? 3, fee: numIn(0, 5000)(w.fee) ?? 0, spend: mapOf(w.spend, numIn(0, 1e6), 40) }))(obj(data.whatif)),
     };
   } catch {
     return d;
