@@ -33,17 +33,20 @@ const ui = { msg: '', ok: false, setupOpen: false };
 
 // A setup link carries the four IDs in the part after '#', which browsers never send to any server.
 // It is never applied silently: the person must confirm it (a link from anyone else could point at their Sheet).
+function parseSetup(text) {
+  const m = String(text || '').trim().match(/#setup=([A-Za-z0-9_-]+={0,2})$/);
+  if (!m) throw new Error('bad');
+  const d = JSON.parse(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')));
+  const next = { clientId: d.c, apiKey: d.k, project: d.p, sheetId: d.s };
+  if (!Object.entries(RE).every(([k, re]) => typeof next[k] === 'string' && re.test(next[k]))) throw new Error('bad');
+  return next;
+}
+
 (function readSetupLink() {
-  const m = location.hash.match(/^#setup=([A-Za-z0-9_-]+={0,2})$/);
   if (!location.hash.startsWith('#setup=')) return;
+  const hash = location.hash;
   history.replaceState(null, '', location.pathname);
-  try {
-    if (!m) throw new Error('bad');
-    const d = JSON.parse(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')));
-    const next = { clientId: d.c, apiKey: d.k, project: d.p, sheetId: d.s };
-    if (!Object.entries(RE).every(([k, re]) => typeof next[k] === 'string' && re.test(next[k]))) throw new Error('bad');
-    ui.pendingSetup = next;
-  } catch { ui.msg = 'That setup link is damaged. Ask for a new one.'; }
+  try { ui.pendingSetup = parseSetup(hash); } catch { ui.msg = 'That setup link is damaged. Ask for a new one.'; }
 })();
 
 // Offers handed over by the extension ("Save to Sheet"), also after '#'. Checked like a paste, and only
@@ -244,12 +247,22 @@ function viewSetup() {
     if (bad) { err.textContent = `That ${f[bad].getAttribute('aria-label')} doesn't look right.`; return; }
     Object.assign(cfg, v); saveCfg(); ui.setupOpen = false; ui.msg = '✓ Saved. Tap "Sign in and sync".'; ui.ok = true; render();
   };
-  return h('div', { class: 'card' }, h('h3', {}, 'Google setup (first device only)'),
+  // The home-screen app can't open links, so a setup link can also be pasted here.
+  const linkIn = h('input', { type: 'text', placeholder: 'Paste setup link', 'aria-label': 'Setup link', autocomplete: 'off', spellcheck: false });
+  const linkErr = h('p', { class: 'warn small' });
+  const useLink = () => {
+    try { ui.pendingSetup = parseSetup(linkIn.value); ui.setupOpen = false; render(); }
+    catch { linkErr.textContent = 'That isn\'t a complete setup link. Copy the whole link and try again.'; }
+  };
+  return h('div', {}, h('div', { class: 'card' }, h('h3', {}, 'Have a setup link?'),
+    h('p', { class: 'small muted' }, 'Paste it here. This is the way to set up the home-screen app, which can\'t open links.'),
+    h('label', { class: 'field col' }, linkIn), linkErr, h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: useLink }, 'Use setup link'))),
+    h('div', { class: 'card' }, h('h3', {}, 'Google setup (first device only)'),
     h('p', { class: 'small muted' }, 'Paste the three values from Google Cloud. They are saved only on this device.'),
     h('label', { class: 'field col' }, h('span', {}, 'OAuth client ID'), f.clientId),
     h('label', { class: 'field col' }, h('span', {}, 'API key'), f.apiKey),
     h('label', { class: 'field col' }, h('span', {}, 'Project number'), f.project),
-    err, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: save }, 'Save')));
+    err, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: save }, 'Save'))));
 }
 
 function render() {
