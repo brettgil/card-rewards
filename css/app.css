@@ -154,3 +154,8 @@ nav button:not(.on) .ico { filter: grayscale(1); opacity: .6; }
   nav button.on::before { background: var(--accent); }
   nav button.on .ico { background: rgba(242,193,78,.18); }
 }
+/* Footer pinned via layout, not position:fixed (iOS can leave fixed bars mid-screen on short pages). */
+html, body { height: auto; }
+body { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; padding-bottom: 0; }
+main { flex: 1 0 auto; width: 100%; }
+nav { position: sticky; bottom: 0; z-index: 5; }
